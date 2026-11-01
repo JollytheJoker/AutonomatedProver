@@ -57,17 +57,18 @@ rhs = Statement(LogicalOperation.XOR, Statement(LogicalOperation.AND, a, c), Sta
 logical_axioms.append((lhs.canonical, rhs.canonical))
 
 # Ambiguous axioms
+ambiguous_reduction = []
 # a => ~ = a
 lhs = Statement(LogicalOperation.IMPLIES, a, Statement(Bool.AMBIGUOUS))
-logical_axioms.append((lhs.canonical, a))
+ambiguous_reduction.append((lhs.canonical, a))
 
 # a \equiv ~ = a
 lhs = Statement(LogicalOperation.EQUAL, a, Statement(Bool.AMBIGUOUS))
-logical_axioms.append((lhs.canonical, a))
+ambiguous_reduction.append((lhs.canonical, a))
 
 # a and ~ = ~ (at the start)
 lhs = Statement(LogicalOperation.AND, a, Statement(Bool.AMBIGUOUS))
-logical_axioms.append((lhs.canonical, a))
+ambiguous_reduction.append((lhs.canonical, a))
 
 """print("KNUTH-BENDIX-SOLUTION")
 system = knuth_bendix_algorithm(logical_axioms)

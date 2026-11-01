@@ -1,12 +1,12 @@
 import copy
+from copy import replace
 from typing import List, Tuple, Set, Union, Generator
-
 from Knuth_Bendix_Algorithm import reducde_statement_modulo_directed_axioms, \
     reducde_statement_modulo_directed_axioms_return_replacement_list
 from Statement import Statement, Relation, LogicalOperation, Bool, canonicalize_ac, kbo_compare, MetaObject, \
-    OPERATION_PROPERTIES, generate_ac_invariants
+    OPERATION_PROPERTIES, generate_ac_invariants, create_shadow_version, OperationProperties
 from collections import deque
-from CommonStatements import DEFINITIONS, logical_axioms
+from CommonStatements import DEFINITIONS, logical_axioms, ambiguous_reduction
 
 
 class Prove:
@@ -23,7 +23,7 @@ class Prove:
 
     def __hash__(self):
         """ Since a proves history isn't important for the prover, we only have to hash the current state """
-        return hash(self.current_statement)
+        return self.current_statement.nameless_hash
 
     def __repr__(self):
         prove_str = f'Initial State: {self.state_log[0]}'
@@ -33,9 +33,11 @@ class Prove:
 
 
 class Prover:
-    def __init__(self, statements: Tuple[Statement, ...] = (), initial_state: Statement = None):
+    def __init__(self, statements: Tuple[Statement, ...] = (), initial_state: Statement | None = None, definitions: List[Tuple[Statement, Statement]] = None, axioms: List[Tuple[Statement, Statement]] = None):
         self.statements: Tuple[Statement, ...] = statements
         self.goal_statement: Statement | None = initial_state
+        self.definitions: List[Tuple[Statement, Statement]] = definitions if definitions else []
+        self.axioms = axioms if axioms else []
 
     def prove(self, print_trace: bool = False) -> Tuple[Union[Prove, None], ...]:
         """ Runs search algorithm on state space to find prove for the goal statement """
@@ -47,7 +49,7 @@ class Prover:
 
             return [sub_statement]
 
-        if isinstance(self.goal_statement.node_function, LogicalOperation) and not (self.goal_statement.node_function == LogicalOperation.IMPLIES or self.goal_statement.node_function == LogicalOperation.IMPLIEDBY):
+        '''if isinstance(self.goal_statement.node_function, LogicalOperation) and not (self.goal_statement.node_function == LogicalOperation.IMPLIES or self.goal_statement.node_function == LogicalOperation.IMPLIEDBY):
             sub_statements = find_substatements(self.goal_statement)
 
             proves = []
@@ -58,7 +60,7 @@ class Prover:
                     return ()
                 proves.append(sub_statement_prover)
 
-            return tuple(proves)
+            return tuple(proves)'''
 
         # Self has non-logical operation as node_function (or implies)
         # TODO: Implement Defintion unfolding
@@ -75,33 +77,56 @@ class Prover:
                 return (state, )
 
             for statement in list(set(self.statements) - set(state.transformations)):
-                if print_trace: print("-" * 5 + f" {statement} " + "-" * 5)
+                #if print_trace: print("-" * 5 + f" {statement} " + "-" * 5)
                 # Update statespace
                 # Option 1: simplify state with statement
-                for new_statement in state.current_statement.simplify(statement, Statement(Bool.TRUE)):
+                for new_statement in state.current_statement.simplify(statement.create_shadow(), Statement(Bool.TRUE), allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True):
                     new_statement = canonicalize_ac(new_statement)
-                    new_statement = reducde_statement_modulo_directed_axioms(new_statement, logical_axioms)
+                    new_statement = reducde_statement_modulo_directed_axioms(new_statement, self.axioms + ambiguous_reduction)
 
                     new_state = copy.deepcopy(state)
                     new_state.push(new_statement, statement)
 
+                    if new_statement is Statement(Bool.TRUE):
+                        return (new_state, )
+
                     if new_state not in visited:
-                        if print_trace: print(f"Add {new_statement}")
+                        if print_trace: print(f"Add (Option 1): {new_statement}, using {statement}")
                         queue.append(new_state)
                         visited.add(new_state)
 
                 # Option 2: simplify statement with state
-                for new_statement in statement.simplify(state.current_statement, Statement(Bool.AMBIGUOUS)):
+                for new_statement in statement.simplify(state.current_statement, Statement(Bool.AMBIGUOUS), allow_non_injective_mappings=False, allow_bool_val_replacement=1, allow_self_node_size_increase=True):
                     new_statement = canonicalize_ac(new_statement)
-                    new_statement = reducde_statement_modulo_directed_axioms(new_statement, logical_axioms)
+                    new_statement = reducde_statement_modulo_directed_axioms(new_statement, self.axioms + ambiguous_reduction)
 
                     new_state = copy.deepcopy(state)
                     new_state.push(new_statement, statement)
 
+                    if new_state is Statement(Bool.TRUE):
+                        return (new_state, )
+
                     if new_state not in visited:
-                        if print_trace: print(f"Add {new_statement}")
+                        if print_trace: print(f"Add (Option 2): {new_statement}, using ({statement})")
                         queue.append(new_state)
                         visited.add(new_state)
+
+        # Use definition unfolding
+        if print_trace: print("Try definition unfolding, ", len(self.definitions))
+        for s, t in self.definitions:
+            _s, _t = create_shadow_version(s, t)
+            print(f"Simply with: {_s}->{_t}")
+
+            for new_goal in self.goal_statement.simplify(_s, _t, allow_self_node_size_increase=False):
+                new_goal = canonicalize_ac(new_goal)
+                new_goal = reducde_statement_modulo_directed_axioms(new_goal, self.axioms + ambiguous_reduction)
+
+                if new_goal != self.goal_statement:
+                    if print_trace: print(f"Simplified {self.goal_statement} to {new_goal}")
+                    new_prover = Prover(statements=self.statements, initial_state=new_goal, definitions=self.definitions, axioms=self.axioms)
+                    res = new_prover.prove(print_trace=True)
+                    if res[0] is not None:
+                        return res
 
         return (None, )
 
@@ -112,7 +137,7 @@ def update_relation(input_statement: Statement, to_relation: Relation) -> Statem
     return input_statement
 
 
-def find_implicit_simplifications_from_axioms_definitions(definition_obj: Statement, definition_expr: Statement, axiom_obj: Statement, axiom_simplification: Statement) -> Generator[Union[Statement, None]]:
+def find_implicit_simplifications_from_axiom_definition(definition_obj: Statement, definition_expr: Statement, axiom_obj: Statement, axiom_simplification: Statement) -> Generator[Union[Statement, None]]:
     """
     Uses the given axiom to replace things in given definition to find implicit simplification on definition.
     E.g. P | F = P is not axiomatically defined but can be found by this function.
@@ -149,3 +174,94 @@ def find_implicit_simplifications_from_axioms_definitions(definition_obj: Statem
             # Check kbo weights
             if kbo_compare(original_replaced, final_version) > 0:
                 yield original_replaced, final_version
+
+
+def find_implicit_simplifications_from_axioms_definitions(definitions: List[Tuple[Statement, Statement]], axioms: List[Tuple[Statement, Statement]]) -> List[Tuple[Statement, Statement]]:
+    implicit_axioms = []
+    mapped_s = set()
+    for i in range(len(definitions)):
+        # Check for operation properties
+        operation = definitions[i][0]
+        definition = definitions[i][1]
+
+        # Commutativity
+        commutative = False
+
+        original = definition.canonical
+        switched = definition.replace_with_list([
+            (operation.child_left, operation.child_right),
+            (operation.child_right, operation.child_left),
+            (operation.child_left.negation, operation.child_right.negation),
+            (operation.child_right.negation, operation.child_left.negation)
+        ])
+        switched = switched.canonical
+
+        if switched == original:
+            print(f"{operation} is commutative")
+            commutative = True
+
+        # Associativity
+        associative = False
+        '''parent_operation, parent_definition = create_shadow_version(operation, definition)
+        child_node, child_definition = create_shadow_version(operation, definition)
+
+        # Version 1 (child_node in left of parent)
+        version1 = parent_definition.replace_with_list([
+            (parent_operation.child_left, child_definition),
+            (parent_operation.child_left.negation, child_definition.negation)
+        ])
+        version1 = version1
+
+        # Version 2 (lots of substitutions)
+        version2_child = child_definition.replace_with_list([
+            (child_node.child_left, child_node.child_right),
+            (child_node.child_right, parent_operation.child_right),
+            (child_node.child_left.negation, child_node.child_right.negation),
+            (child_node.child_right.negation, parent_operation.child_right.negation)
+        ])
+        version2_child = version2_child
+
+        version2 = parent_definition.replace_with_list([
+            (parent_operation.child_left, child_node.child_left),
+            (parent_operation.child_right, version2_child),
+            (parent_operation.child_left.negation, child_node.child_left.negation),
+            (parent_operation.child_right.negation, version2_child.negation)
+        ])
+        version2 = version2
+
+        print()
+        print("Parent_operation: ", parent_operation)
+        print("child_node: ", child_node)
+        print("Version 1: ", version1)
+        print(parent_operation.replace_with_list([
+            (parent_operation.child_left, child_node),
+            (parent_operation.child_left.negation, child_node.negation)
+        ]).canonical)
+        print("Version 2: ", version2)
+        child2 = child_node.replace_with_list([
+            (child_node.child_left, child_node.child_right),
+            (child_node.child_right, parent_operation.child_right),
+            (child_node.child_left.negation, child_node.child_right.negation),
+            (child_node.child_right.negation, parent_operation.child_right.negation)
+        ])
+        print(parent_operation.replace_with_list([
+            (parent_operation.child_left, child_node.child_left),
+            (parent_operation.child_right, child2),
+            (parent_operation.child_left.negation, child_node.child_left.negation),
+            (parent_operation.child_right.negation, child2.negation)
+        ]).canonical)'''
+
+        OPERATION_PROPERTIES[operation.node_function] = OperationProperties(associative=associative,
+                                                                            commutative=commutative)
+
+        for j in range(len(axioms)):
+            shadow_def = create_shadow_version(definitions[i][0], definitions[i][1])
+            shadow_ax = create_shadow_version(axioms[j][0], axioms[j][1])
+
+            for s, t in find_implicit_simplifications_from_axiom_definition(shadow_def[0], shadow_def[1], shadow_ax[0], shadow_ax[1]):
+                if s.nameless_hash not in mapped_s:
+                    mapped_s.add(s.nameless_hash)
+                    implicit_axioms.append((s, t))
+
+    return implicit_axioms
+

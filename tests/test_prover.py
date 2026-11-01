@@ -1,7 +1,7 @@
 from dataclasses import replace
 from GraphBuilder import GraphBuilder
 import pytest
-from Prover import Prover
+from Prover import Prover, find_implicit_simplifications_from_axioms_definitions
 from MObject import Function, Set, Quantor
 from CommonStatements import continuous, DEFINITIONS, topolgy, _is_topology, transitiv, logical_axioms, inverse
 from ExpressionTree import Node
@@ -51,10 +51,28 @@ def test_prove_on_continuity():
 
     trans = transitiv(LogicalOperation.IMPLIES)
 
-    prover = Prover((cf, cg, trans), cgf)
+    prover = Prover((cf, cg, trans), cgf, axioms=logical_axioms)
 
     assert prover.prove() != (None, )
 
     insufficient_prover = [Prover((), cgf), Prover((cf, ), cgf), Prover((cg, ), cgf), Prover((trans, ), cgf), Prover((cf, cg), cgf), Prover((cf, trans), cgf), Prover((cg, trans), cgf)]
     for u_prover in insufficient_prover:
         assert u_prover.prove() == (None, )
+
+
+def test_on_logical():
+    from benchmark_proofs.logical import s1
+    from definitions.logic import logical_definitions, logical_axioms
+
+    # Generate implicit axioms
+    implicit_axioms = find_implicit_simplifications_from_axioms_definitions(logical_definitions, logical_axioms)
+
+    # Convert logical axioms to statements (s, t) -> s \equiv t
+    given_logic = tuple([Statement(LogicalOperation.EQUAL, s, t) for s, t in logical_axioms + implicit_axioms])
+
+    for s in given_logic:
+        print(s)
+
+    prover = Prover(statements=given_logic, initial_state=s1, definitions=logical_definitions)
+
+    print(prover.prove())

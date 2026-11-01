@@ -1,5 +1,5 @@
 from typing import List, Tuple, Set
-from Statement import Statement, kbo_compare, create_shadow_version
+from Statement import Statement, kbo_compare, create_shadow_version, MetaObject, LogicalOperation, Bool
 
 
 def knuth_bendix_algorithm(axiom_system: List[Tuple[Statement, Statement]]) -> List[Tuple[Statement, Statement]]:
@@ -116,13 +116,24 @@ def simplify_fully(s: Statement, system: List[Tuple[Statement, Statement]]):
 
 
 def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[Tuple[Statement, Statement]]):
+    # Special rule: not P = P xor T
+    def apply_negation_unfolding(smt: Statement):
+        replacement_list = []
+        for leave_node in smt.get_leave_nodes():
+            if isinstance(leave_node.node_function, MetaObject):
+                if leave_node.node_function.negated:
+                    replacement_list.append(
+                        (leave_node, Statement(LogicalOperation.XOR, Statement(Bool.TRUE), leave_node.negation)))
+        return smt.replace_with_list(replacement_list)
+    statement = apply_negation_unfolding(statement)
+
     s_old = statement
     s_new = statement
 
     def simplify(_s, _t):
         # Since a system is confluent we can just take the next simplification
         try:
-            return next(s_new.simplify(_s, _t, allow_self_node_size_increase=False, allow_bool_val_replacement=2))
+            return apply_negation_unfolding(next(s_new.simplify(_s, _t, allow_self_node_size_increase=False, allow_bool_val_replacement=2, allow_non_injective_mappings=False)))
         except StopIteration:
             return s_new
 
@@ -130,6 +141,7 @@ def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[
         s_new = simplify(*create_shadow_version(s, t))
 
     while s_new != s_old:
+        #breakpoint()
         s_old = s_new
 
         for s, t in system:
@@ -139,6 +151,15 @@ def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[
 
 
 def reducde_statement_modulo_directed_axioms_return_replacement_list(statement: Statement, system: List[Tuple[Statement, Statement]], allow_boolean_replacement: bool = True) -> Tuple[Statement, List[Tuple[Statement, Statement]]]:
+    # Special rule: not P = P xor T
+    replacement_list = []
+    for leave_node in statement.get_leave_nodes():
+        if isinstance(leave_node.node_function, MetaObject):
+            if leave_node.node_function.negated:
+                replacement_list.append(
+                    (leave_node, Statement(LogicalOperation.XOR, leave_node.negation, Statement(Bool.TRUE))))
+    statement = statement.replace_with_list(replacement_list)
+
     s_old = statement
     s_new = statement
     replacement_list = []
@@ -146,7 +167,7 @@ def reducde_statement_modulo_directed_axioms_return_replacement_list(statement: 
     def simplify(_s, _t):
         # Since a system is confluent we can just take the next simplification
         try:
-            return next(s_new.simplify_return_replacement_list(_s, _t, allow_self_node_size_increase=False, allow_bool_val_replacement=2 if allow_boolean_replacement else 0))
+            return next(s_new.simplify_return_replacement_list(_s, _t, allow_self_node_size_increase=False, allow_bool_val_replacement=2 if allow_boolean_replacement else 0, allow_non_injective_mappings=False))
         except StopIteration:
             return s_new, []
 

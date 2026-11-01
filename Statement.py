@@ -70,32 +70,49 @@ class LogicalOperation(Enum):
     IMPLIEDBY = '<='
     DOUBLEARROW = '<=>'
 
-    def get_negation(self) -> LogicalOperation:
+    def negation_operator(self) -> LogicalOperation:
+        """ Returns the logical operator for the negation """
         match self:
             case LogicalOperation.AND:
                 return LogicalOperation.OR
             case LogicalOperation.OR:
                 return LogicalOperation.AND
+            case LogicalOperation.XOR:
+                return LogicalOperation.DOUBLEARROW
+            case LogicalOperation.DOUBLEARROW:
+                return LogicalOperation.XOR
+            case LogicalOperation.IMPLIES:
+                return LogicalOperation.AND
+            case LogicalOperation.IMPLIEDBY:
+                return LogicalOperation.AND
+
+            # Special negation
             case LogicalOperation.EQUAL:
                 return LogicalOperation.NEQUAL
             case LogicalOperation.NEQUAL:
                 return LogicalOperation.EQUAL
-            case LogicalOperation.XOR:
-                return LogicalOperation.DOUBLEARROW
-            case LogicalOperation.IMPLIES:
-                return LogicalOperation.IMPLIEDBY
-            case LogicalOperation.IMPLIEDBY:
-                return LogicalOperation.IMPLIES
-            case LogicalOperation.DOUBLEARROW:
-                return LogicalOperation.XOR
             case _:
-                raise ValueError(f"No negation defined for {self}")
+                raise NotImplementedError
 
-    def negate_inner(self) -> bool:
-        """ Returns if negating the symbol is enough or inner statements must be negated as well """
-        if self is LogicalOperation.EQUAL or self is LogicalOperation.NEQUAL or self is LogicalOperation.DOUBLEARROW or self is LogicalOperation.XOR:
-            return False
-        return True
+    def argument_negation(self) -> Tuple[bool, bool]:
+        """ Returns whether the operation's arguments must be negated """
+        match self:
+            case LogicalOperation.AND:
+                return True, True
+            case LogicalOperation.OR:
+                return True, True
+            case LogicalOperation.XOR:
+                return False, False
+            case LogicalOperation.DOUBLEARROW:
+                return False, False
+            case LogicalOperation.IMPLIES:
+                return False, True
+            case LogicalOperation.IMPLIEDBY:
+                return True, False
+            case LogicalOperation.EQUAL:
+                return False, False
+            case LogicalOperation.NEQUAL:
+                return False, False
 
     def __str__(self):
         if self is LogicalOperation.AND:
@@ -251,21 +268,11 @@ class Statement:
                 return Statement(LogicalOperation.XOR,
                                  Statement(LogicalOperation.AND, self.child_left, self.child_right.negation),
                                  Statement(LogicalOperation.AND, self.child_left.negation, self.child_right))'''
+            negate_left, negate_right = self.node_function.argument_negation()
+            new_left = self.child_left.negation if negate_left else self.child_left
+            new_right = self.child_right.negation if negate_right else self.child_right
 
-            if self.node_function.negate_inner():
-                if self.child_left is None:
-                    new_left = None
-                else:
-                    new_left = self.child_left.negation
-                if self.child_right is None:
-                    new_right = None
-                else:
-                    new_right = self.child_right.negation
-
-                return replace(self, node_function=self.node_function.get_negation(), child_left=new_left,
-                               child_right=new_right).canonical
-            return replace(self, node_function=self.node_function.get_negation(), child_left=self.child_left,
-                           child_right=self.child_right).canonical
+            return replace(self, node_function=self.node_function.negation_operator(), child_left=new_left, child_right=new_right).canonical
 
         if isinstance(self.node_function, Relation):
             return replace(self, node_function=self.node_function.get_negation()).canonical
@@ -610,7 +617,7 @@ class Statement:
         return replace(self, child_left=new_left, child_right=new_right), left_changed or right_changed
 
     def simplify(self, match_statement: Statement, simplification: Statement, allow_bool_val_replacement: int = 0,
-                 allow_self_node_size_increase: bool = True) -> Generator[Statement]:
+                 allow_self_node_size_increase: bool = True, allow_non_injective_mappings: bool = True) -> Generator[Statement]:
         """
         Checks ats from this node for match_statement structure.
         If inherits match_statement structure, we will replace it
@@ -622,19 +629,24 @@ class Statement:
             -> 3 => boolean variable replacement is allowed
         """
         for res, _ in self.simplify_return_replacement_list(match_statement, simplification, allow_bool_val_replacement,
-                                                            allow_self_node_size_increase):
+                                                            allow_self_node_size_increase, allow_non_injective_mappings):
             yield res
 
     def simplify_return_replacement_list(self, match_statement: Statement, simplification: Statement,
                                          allow_bool_val_replacement: int = 0,
-                                         allow_self_node_size_increase: bool = True) -> Generator[
+                                         allow_self_node_size_increase: bool = True, allow_non_injective_mappings: bool = True) -> Generator[
         Tuple[Statement, List[Tuple[Statement, Statement]]]]:
         """ Checks ats from this node for match_statement structure. If inherits match_statement structure, we will replace it with the simplification accordingly (under preservation of the replacement list) """
         for replacement_list in self.get_replacement_lists_recc(match_statement, allow_bool_val_replacement,
                                                                 allow_self_node_size_increase):
-            replacement_list, valid = _replacement_list_valid(replacement_list)
+            # Check for direct match_statement_replacements
+            if match_statement in [t for _, t in replacement_list]:
+                continue
+
+            replacement_list, valid = _replacement_list_valid(replacement_list, allow_non_injective_mappings)
             if not valid:
                 continue
+
 
             # Check for boolean replacement
             boolean_assigned_nodes = _get_boolean_assigned_nodes(replacement_list)
@@ -655,7 +667,7 @@ class Statement:
 
             # Replace match_statement with simplification
             result, applied_match_statement = new_self._static_simplify(new_match, new_simplification)
-            if applied_match_statement:
+            if applied_match_statement and result.canonical != self:
                 yield result.canonical, replacement_list
 
     def create_shadow(self) -> Statement:
@@ -884,9 +896,23 @@ def rebuild(common_operation, statement_list: List[Statement]) -> Statement:
     if len(statement_list) == 1:
         return statement_list[0]
 
-    root_statement = statement_list[-1]
+    statement_list = statement_list[::-1]
+    root_statement = statement_list[0]
 
-    for statement in statement_list[:-1]:
+    used_next_statement = False
+    for i, statement in enumerate(statement_list[1:]):
+        if used_next_statement:
+            used_next_statement = False
+            continue
+
+        # Same statements in same tree
+        if i + 2 < len(statement_list):
+            next_statement = statement_list[i + 2]
+            if next_statement == statement or next_statement.negation == statement:
+                root_statement = Statement(common_operation, Statement(common_operation, statement, next_statement), root_statement)
+                used_next_statement = True
+                continue
+
         root_statement = Statement(common_operation, statement, root_statement)
 
     return root_statement
@@ -994,10 +1020,10 @@ def _ordered_replacement_tuple(obj1: Statement, obj2: Statement) -> Union[
     return obj2, obj1
 
 
-def _replacement_list_valid(replacement_lst: List[Tuple[Statement, Statement]]) -> \
+def _replacement_list_valid(replacement_lst: List[Tuple[Statement, Statement]], allow_non_injective_mappings: bool) -> \
         Tuple[List[Tuple[Statement, Statement]], bool]:
     """ Checks if any key is used twice with different values. On already seen replacements (A, B) & (A, C), try to find replacement (B, C) or (C, B) """
-    # TODO: Can we update to only hasha search to increase runtime from O(n^2) to O(n)?
+    # TODO: Can we update to only hash search to increase runtime from O(n^2) to O(n)?
     updated_lst = []
     updated_lst_hash_pairings = set()
 
@@ -1089,6 +1115,22 @@ def _replacement_list_valid(replacement_lst: List[Tuple[Statement, Statement]]) 
 
             replacement_lst_resolved.append((key, value.replace_with_list(conflict_solution_replacement)))
         updated_lst = replacement_lst_resolved
+
+    # Check for injective
+    mapped_to_values = set()
+    valid_mapped_keys = set()
+    for key, value in updated_lst:
+        if key in valid_mapped_keys or isinstance(value.node_function, Bool):
+            continue
+
+        if value in mapped_to_values or not (set(value.get_leave_nodes()).intersection(mapped_to_values).issubset({Statement(Bool.TRUE), Statement(Bool.FALSE)})):
+            if not allow_non_injective_mappings:
+                return [], False
+
+        mapped_to_values.add(value)
+        mapped_to_values |= set(value.get_leave_nodes())
+        valid_mapped_keys.add(key)
+        valid_mapped_keys.add(key.negation)
 
     return updated_lst, True
 

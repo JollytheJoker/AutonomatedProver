@@ -10,29 +10,29 @@ S = Statement(MetaObject(Statement, name='S'))
 # TODO: Canonicalize
 
 # P \land Q \implies P
-Statement(LogicalOperation.IMPLIES, Statement(LogicalOperation.AND, P, Q), P)
+s1 = Statement(LogicalOperation.IMPLIES, Statement(LogicalOperation.AND, P, Q), P).canonical
 
 # P \land Q \implies Q
-Statement(LogicalOperation.IMPLIES, Statement(LogicalOperation.AND, P, Q), Q)
+s2 = Statement(LogicalOperation.IMPLIES, Statement(LogicalOperation.AND, P, Q), Q).canonical
 
 # P \implies (P \lor Q)
-Statement(LogicalOperation.IMPLIES, P, Statement(LogicalOperation.OR, P, Q))
+s3 = Statement(LogicalOperation.IMPLIES, P, Statement(LogicalOperation.OR, P, Q))
 
 # ((P \implies Q) \land P) \implies Q
 partial = Statement(LogicalOperation.AND, Statement(LogicalOperation.IMPLIES, P, Q), P)
-Statement(LogicalOperation.IMPLIES, partial, Q)
+s4 = Statement(LogicalOperation.IMPLIES, partial, Q)
 
 # ((P \implies Q) \land not Q) \implies not P
 partial = Statement(LogicalOperation.AND, Statement(LogicalOperation.IMPLIES, P, Q), Q.negation)
-Statement(LogicalOperation.IMPLIES, partial, P.negation)
+s5 = Statement(LogicalOperation.IMPLIES, partial, P.negation)
 
 # ((P \implies Q) \land (Q \implies R)) \implies (P \implies R)
 lhs = Statement(LogicalOperation.AND, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.IMPLIES, Q, R))
 rhs = Statement(LogicalOperation.IMPLIES, P, R)
-Statement(LogicalOperation.IMPLIES, lhs, rhs)
+s6 = Statement(LogicalOperation.IMPLIES, lhs, rhs)
 
 # (P \implies Q) <=> (not Q \implies not P)
-Statement(LogicalOperation.DOUBLEARROW, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.IMPLIES, Q.negation, P.negation))
+s7 = Statement(LogicalOperation.DOUBLEARROW, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.IMPLIES, Q.negation, P.negation))
 
 # (P \implies Q) <=> (not P \lor Q)
 Statement(LogicalOperation.DOUBLEARROW, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.OR, P.negation, Q))
