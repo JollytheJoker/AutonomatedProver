@@ -306,11 +306,11 @@ class Node:
         if not isinstance(self.math_object, Function):
             raise TypeError("Node's math_object must be of type function to be called")
         if len(args) != max(len(self.math_object.binding_quantity[0].binding_quantity), 1):
-            raise Exception(f"{self.math_object} must be given exacltly {len(self.math_object.binding_quantity[0].binding_quantity)} arguments")
+            raise Exception(f"{self.math_object} must be given exacltly {max(len(self.math_object.binding_quantity[0].binding_quantity), 1)} arguments")
 
         # Define new argument slots checking for input types and generating nodes/edges accordingly
         new_argument_slots = []
-        binding_quantity = self.math_object.binding_quantity[0].binding_quantity if self.math_object.binding_quantity[0].binding_quantity else (self.math_object.binding_quantity)
+        binding_quantity = self.math_object.binding_quantity[0].binding_quantity if self.math_object.binding_quantity[0].binding_quantity else (self.math_object.binding_quantity, )
         for i, (arg, binding) in enumerate(zip(args, binding_quantity)):
             if isinstance(arg, Object):
                 # If arg is an object, we add it as a direct new node argument of the function

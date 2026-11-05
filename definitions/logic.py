@@ -1,7 +1,4 @@
-import copy
-from copy import replace
 from typing import List, Tuple
-from Prover import find_implicit_simplifications_from_axioms_definitions
 from Statement import Statement, LogicalOperation, MetaObject, Bool, create_shadow_version, generate_ac_invariants, \
     OPERATION_PROPERTIES, OperationProperties
 

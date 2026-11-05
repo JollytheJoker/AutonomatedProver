@@ -360,6 +360,17 @@ class Statement:
     def __hash__(self) -> int:
         return hash((hash(self.node_function), hash(self.child_left), hash(self.child_right)))
 
+    def __call__(self, *args):
+        """ Tries to call every callable object in it's leave-node nodes objects """
+        node_replacement_list: List[Tuple[Statement, Statement]] = []
+        for leave_node in self.get_leave_nodes():
+            if isinstance(leave_node.node_function, Node):
+                try:
+                    node_replacement_list.append((leave_node, Statement(leave_node.node_function(*args))))
+                except Exception(BaseException):
+                    continue
+        return self.replace_with_list(node_replacement_list)
+
     def _increasing_meta_mapping(self) -> Statement:
         """ Maps arbitrary metaobjects to increasing globally equal meta objects (so with names 0, 1, 2 etc. ) """
         self_shadow = self.create_shadow()

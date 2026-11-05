@@ -141,7 +141,6 @@ def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[
         s_new = simplify(*create_shadow_version(s, t))
 
     while s_new != s_old:
-        #breakpoint()
         s_old = s_new
 
         for s, t in system:

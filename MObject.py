@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+import uuid
 from abc import abstractmethod, ABC
 from dataclasses import dataclass, field
 from enum import Enum
@@ -39,7 +41,7 @@ class Object(ABC):
     """
     binding_quantity: Tuple[Set, ...] = field(default_factory=tuple)
     quantor: Quantor = Quantor.DEFINE
-    association: str = ''
+    association: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
 
     @cached_property
     def obj_id(self) -> Union[int, None]:
@@ -74,6 +76,34 @@ class Set(Object):
         """ Tuple of the objects abstract representation (type, binding_quantity, nested_depth, quantor, id) """
         return type(self), self.binding_quantity, self.nested_depth, self.quantor, self.obj_id
 
+    @property
+    def powerSet(self) -> Set:
+        """ Returns a powerSet of this object """
+        return Set(binding_quantity=self.binding_quantity, quantor=self.quantor, association=f'P({self.association})', nested_depth=self.nested_depth + 1)
+
+    def subset_of(self, other: Set) -> bool:
+        """ Either self is other or self.binding_quantity is a subset of other else False """
+        if self == other:
+            return True
+        if not self.binding_quantity:
+            return False
+        if len(self.binding_quantity) != len(other.binding_quantity):
+            return False
+        return all(set_self.subset_of(set_other) for set_self, set_other in zip(self.binding_quantity, other.binding_quantity))
+
+    @property
+    def super_set(self) -> Set:
+        """ Reccursively searches to it's superset """
+        if len(self.binding_quantity) == 0:
+            return self
+        if len(self.binding_quantity) == 1:
+            return self.binding_quantity[0].super_set
+        partial_super_sets = []
+        for s in self.binding_quantity:
+            partial_super_sets.append(s.super_set)
+        return Set(binding_quantity=tuple(partial_super_sets))
+
+
     def __repr__(self):
         return f'(M, {self.binding_quantity}, {self.nested_depth}, {self.quantor}, {self.obj_id})'
 
@@ -100,11 +130,11 @@ class Function(Object):
         return type(self), self.binding_quantity, self.quantor, self.obj_id
 
     @cached_property
-    def input_set(self) -> Set:
+    def domain(self) -> Set:
         return self.binding_quantity[0]
 
     @cached_property
-    def output_set(self) -> Set:
+    def codomain(self) -> Set:
         return self.binding_quantity[1]
 
     def __repr__(self):
