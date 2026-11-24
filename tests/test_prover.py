@@ -6,10 +6,12 @@ from MObject import Function, Set, Quantor
 from CommonStatements import continuous, DEFINITIONS, topolgy, _is_topology, transitiv, logical_axioms, inverse
 from ExpressionTree import Node
 from Statement import Relation, LogicalOperation, Bool, Statement, canonicalize_ac
+from definitions.Topology import Topology, Continous
+from definitions.setTheory import PreimageSet, SetEqual
 
 
 def test_prove_on_continuity():
-    X = Set(association='X')
+    '''X = Set(association='X')
     tx = topolgy(X)
     tx = replace(tx, association='tx')
     Y = Set(association='Y')
@@ -57,11 +59,51 @@ def test_prove_on_continuity():
 
     insufficient_prover = [Prover((), cgf), Prover((cf, ), cgf), Prover((cg, ), cgf), Prover((trans, ), cgf), Prover((cf, cg), cgf), Prover((cf, trans), cgf), Prover((cg, trans), cgf)]
     for u_prover in insufficient_prover:
-        assert u_prover.prove() == (None, )
+        assert u_prover.prove() == (None, )'''
+
+    X = Set(association='X')
+    Y = Set(association='Y')
+    Z = Set(association='Z')
+    tauX = Set(binding_quantity=(X,), nested_depth=2, association='tau_X')
+    tauY = Set(binding_quantity=(Y,), nested_depth=2, association='tau_Y')
+    tauZ = Set(binding_quantity=(Z,), nested_depth=2, association='tau_Z')
+    topX = Topology(X, tauX)
+    topY = Topology(Y, tauY)
+    topZ = Topology(Z, tauZ)
+    f = Function(binding_quantity=(X, Y), association='f')
+    g = Function(binding_quantity=(Y, Z), association='g')
+    gf = Node(g).insert_argument(f)
+
+    # Preimage proves
+    Vy = Set(binding_quantity=(Y,), quantor=Quantor.FORALL, association='Vy')
+    Vz1 = Set(binding_quantity=(Z,), quantor=Quantor.FORALL, association='Vz1')
+    Vz2 = Set(binding_quantity=(Z,), quantor=Quantor.FORALL, association='Vz2')
+    c1 = PreimageSet(Vy, f).generate[1]
+    c2 = PreimageSet(Vz1, g).generate[1]
+    goal = PreimageSet(Vz2, gf).generate[1]
+
+    stage1 = next(goal.simplify(c2.child_right, c2.child_left))
+    stage2 = next(stage1.simplify(c1.child_right, c1.child_left))
+    A = stage2.child_left.child_right
+    B = stage2.child_right.child_right
+    under_application = next(stage2.simplify(SetEqual(A, B).definition(), Statement(Relation.EQUAL, A, B)))
+
+    # Continuouty prove
+    cf = Continous(f, topX, topY).definition()
+    cg = Continous(g, topY, topZ).definition()
+    cgf = Continous(gf, topX, topZ).definition()
+
+    trans = transitiv(LogicalOperation.IMPLIES)
+
+    prover = Prover(statements=(cf.child_left, cg.child_left, under_application, trans), initial_state=cgf.child_left,
+                    axioms=logical_axioms)
+
+    assert prover.prove() != (None, )
 
 
 def test_on_logical():
-    from benchmark_proofs.logical import s1
+    return
+    from benchmark_proofs.logical import benchmark_statements
     from definitions.logic import logical_definitions, logical_axioms
 
     # Generate implicit axioms

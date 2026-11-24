@@ -116,6 +116,7 @@ def simplify_fully(s: Statement, system: List[Tuple[Statement, Statement]]):
 
 
 def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[Tuple[Statement, Statement]]):
+    # TODO: Optimize: Set equivalence
     # Special rule: not P = P xor T
     def apply_negation_unfolding(smt: Statement):
         replacement_list = []
@@ -127,24 +128,34 @@ def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[
         return smt.replace_with_list(replacement_list)
     statement = apply_negation_unfolding(statement)
 
-    s_old = statement
     s_new = statement
+    visited_set = {statement.increasing_meta_mapping()}
 
     def simplify(_s, _t):
         # Since a system is confluent we can just take the next simplification
         try:
-            return apply_negation_unfolding(next(s_new.simplify(_s, _t, allow_self_node_size_increase=False, allow_bool_val_replacement=2, allow_non_injective_mappings=False)))
+            #print(_s, _t)
+            #breakpoint()
+            s_tmp = apply_negation_unfolding(next(s_new.simplify(_s, _t, allow_self_node_size_increase=False, allow_bool_val_replacement=2, allow_non_injective_mappings=False)))
+
+            if s_tmp != s_new:
+                pass # print(f"We have: {s_new}->{s_tmp} via {s}->{t}")
+            return s_tmp.canonical
         except StopIteration:
             return s_new
 
     for s, t in system:
         s_new = simplify(*create_shadow_version(s, t))
 
-    while s_new != s_old:
-        s_old = s_new
+    #print("End of iteration: ", s_new, statement)
+    while s_new.increasing_meta_mapping() not in visited_set:
 
+        visited_set.add(s_new.increasing_meta_mapping())
         for s, t in system:
             s_new = simplify(*create_shadow_version(s, t))
+
+
+        #print("End of iteration: ", s_new, statement)
 
     return s_new
 

@@ -35,7 +35,7 @@ class Prove:
 class Prover:
     def __init__(self, statements: Tuple[Statement, ...] = (), initial_state: Statement | None = None, definitions: List[Tuple[Statement, Statement]] = None, axioms: List[Tuple[Statement, Statement]] = None):
         self.statements: Tuple[Statement, ...] = statements
-        self.goal_statement: Statement | None = initial_state
+        self.goal_statement: Statement | None = reducde_statement_modulo_directed_axioms(initial_state, (axioms if axioms else []) + ambiguous_reduction)
         self.definitions: List[Tuple[Statement, Statement]] = definitions if definitions else []
         self.axioms = axioms if axioms else []
 
@@ -77,17 +77,18 @@ class Prover:
                 return (state, )
 
             for statement in list(set(self.statements) - set(state.transformations)):
-                #if print_trace: print("-" * 5 + f" {statement} " + "-" * 5)
+                if print_trace: print("-" * 5 + f" {statement} " + "-" * 5)
                 # Update statespace
                 # Option 1: simplify state with statement
                 for new_statement in state.current_statement.simplify(statement.create_shadow(), Statement(Bool.TRUE), allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True):
+                    print(f'Option 1: {new_statement}')
                     new_statement = canonicalize_ac(new_statement)
                     new_statement = reducde_statement_modulo_directed_axioms(new_statement, self.axioms + ambiguous_reduction)
 
                     new_state = copy.deepcopy(state)
                     new_state.push(new_statement, statement)
 
-                    if new_statement is Statement(Bool.TRUE):
+                    if new_statement == Statement(Bool.TRUE):
                         return (new_state, )
 
                     if new_state not in visited:
@@ -103,7 +104,7 @@ class Prover:
                     new_state = copy.deepcopy(state)
                     new_state.push(new_statement, statement)
 
-                    if new_state is Statement(Bool.TRUE):
+                    if new_statement == Statement(Bool.TRUE):
                         return (new_state, )
 
                     if new_state not in visited:
@@ -111,18 +112,52 @@ class Prover:
                         queue.append(new_state)
                         visited.add(new_state)
 
+                # If statement hat '=' operator, we want to try to replace the left with right and vise versa
+                if statement.node_function is Relation.EQUAL:
+                    shadow = statement.create_shadow()
+                    for new_statement in state.current_statement.simplify(shadow.child_left, shadow.child_right, allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True):
+                        new_statement = canonicalize_ac(new_statement)
+                        new_statement = reducde_statement_modulo_directed_axioms(new_statement,
+                                                                                 self.axioms + ambiguous_reduction)
+
+                        new_state = copy.deepcopy(state)
+                        new_state.push(new_statement, statement)
+
+                        if new_statement == Statement(Bool.TRUE):
+                            return (new_state,)
+
+                        if new_state not in visited:
+                            if print_trace: print(f"Add (L -> R): {new_statement}, using ({statement})")
+                            queue.append(new_state)
+                            visited.add(new_state)
+
+                    for new_statement in state.current_statement.simplify(shadow.child_right, shadow.child_left, allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True):
+                        new_statement = canonicalize_ac(new_statement)
+                        new_statement = reducde_statement_modulo_directed_axioms(new_statement,
+                                                                                 self.axioms + ambiguous_reduction)
+
+                        new_state = copy.deepcopy(state)
+                        new_state.push(new_statement, statement)
+
+                        if new_statement == Statement(Bool.TRUE):
+                            return (new_state,)
+
+                        if new_state not in visited:
+                            if print_trace: print(f"Add (L -> R): {new_statement}, using ({statement})")
+                            queue.append(new_state)
+                            visited.add(new_state)
+
         # Use definition unfolding
         if print_trace: print("Try definition unfolding, ", len(self.definitions))
         for s, t in self.definitions:
             _s, _t = create_shadow_version(s, t)
-            print(f"Simply with: {_s}->{_t}")
-
-            for new_goal in self.goal_statement.simplify(_s, _t, allow_self_node_size_increase=False):
-                new_goal = canonicalize_ac(new_goal)
+            for _new_goal in self.goal_statement.simplify(_s, _t, allow_self_node_size_increase=False):
+                new_goal = canonicalize_ac(_new_goal)
                 new_goal = reducde_statement_modulo_directed_axioms(new_goal, self.axioms + ambiguous_reduction)
 
                 if new_goal != self.goal_statement:
-                    if print_trace: print(f"Simplified {self.goal_statement} to {new_goal}")
+                    if print_trace: print(f"Simplified {self.goal_statement} to {_new_goal}")
+                    if print_trace: print(f"Reduced: {new_goal}")
                     new_prover = Prover(statements=self.statements, initial_state=new_goal, definitions=self.definitions, axioms=self.axioms)
                     res = new_prover.prove(print_trace=True)
                     if res[0] is not None:

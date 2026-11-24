@@ -78,6 +78,14 @@ logical_axioms.append((lhs.canonical, rhs.canonical))
 
 # T is T = T
 logical_axioms.append((Statement(LogicalOperation.EQUAL, Statement(Bool.TRUE), Statement(Bool.TRUE)), Statement(Bool.TRUE)))
+
+# F is F = T
+logical_axioms.append((Statement(LogicalOperation.EQUAL, Statement(Bool.FALSE), Statement(Bool.FALSE)), Statement(Bool.TRUE)))
+
+# P is P = T
+logical_axioms.append((Statement(LogicalOperation.EQUAL, P, P), Statement(Bool.TRUE)))
+
+
 """
 ---------- LOGICAL IMPLICATIONS ----------
 Results from axioms on (xor, and, not) for all defined operations

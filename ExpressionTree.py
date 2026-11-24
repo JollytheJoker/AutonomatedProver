@@ -116,6 +116,7 @@ class ArgumentSlot:
     """
     parent_node: Node
     desired_output: Object
+    desired_output_type: type[Object] = Set
     edge_sequence: Tuple[Edge, ...] = field(default_factory=tuple)
 
     @cached_property
@@ -204,16 +205,27 @@ class ArgumentSlot:
                 cyclical_flag = False
 
             # Edge valid as slot argument
-            if not edge.to_node.node_object.binding_quantity:
-                edge_binding = (edge.to_node.node_object, )
+            to_node_object = edge.to_node.node_object
+            if isinstance(to_node_object, Function):
+                to_node_object = to_node_object.binding_quantity[1]
+
+            if isinstance(to_node_object, Set):
+                if not to_node_object.binding_quantity:
+                    edge_binding = (to_node_object, )
+                else:
+                    edge_binding = to_node_object.binding_quantity
             else:
-                edge_binding = edge.to_node.node_object.binding_quantity
+                raise Exception(f"Interal error {to_node_object} is of type Set")
+
             if not self.desired_output.binding_quantity:
                 desired_binding = (self.desired_output, )
             else:
                 desired_binding = self.desired_output.binding_quantity
-            if edge_binding != desired_binding:
-                raise Exception(f"Edge's binding_quantity doesn't match the desired output {edge_binding} vs. {desired_binding}")
+
+            for e_binding, d_binding in zip(edge_binding, desired_binding):
+                if not e_binding.subset_of(d_binding):
+                    breakpoint()
+                    raise Exception(f"Edge's binding_quantity doesn't match the desired output {edge_binding} vs. {desired_binding}")
 
     def get_pointed_nodes(self) -> Tuple[Node, ...]:
         return tuple(edge.to_node for edge in self.edge_sequence)
@@ -262,7 +274,7 @@ class Node:
             return self.math_object
 
         # Test if any child_node is of type function
-        if any(isinstance(arg_slot.edge_sequence[-1].to_node.node_object, Function) for arg_slot in self.argument_slots):
+        if any(isinstance(arg_slot.edge_sequence[-1].to_node.node_object, Function) and desired_type is not Function for arg_slot, desired_type in zip(self.argument_slots, self.math_object.desired_input_types)):
             functional_replacement: List = [None] * len(self.argument_slots)
             for i, arg_slot in enumerate(self.argument_slots):
                 if isinstance(arg_slot.edge_sequence[-1].to_node.node_object, Function):
@@ -291,44 +303,119 @@ class Node:
 
     def __post_init__(self):
         """ If node has argument slots checks if math_object is of type function """
+        if not isinstance(self.math_object, Object):
+            raise Exception(f"{self.math_object} must be of instance Object")
+
         if self.argument_slots:
             if not isinstance(self.math_object, Function):
                 raise Exception(f"Since argument slots exist this node must be a function, but isn't {type(self.math_object)}")
             if len(self.argument_slots) != max(len(self.math_object.binding_quantity[0].binding_quantity), 1):
                 raise Exception(f"Number of argument slots {len(self.argument_slots)} doesn't match number of binding_quantity input sets {len(self.math_object.binding_quantity[0].binding_quantity)}")
 
+    @cached_property
+    def taged_objects(self) -> List[Object]:
+        """ Returns all the tree's taged objects. Tags are indicted by a # infront of the name, the index is the following number """
+        taged_objects = []
+        for node in self.get_all_nodes():
+            if node.math_object.association[0] == '#':
+                taged_objects.append(node.math_object)
+        return taged_objects
+
     def __call__(self, *args) -> Node:
+        """ Replaces every taged object with according indexed argument """
+        # Check validity
+        idx_object_dict = {}
+        for obj in self.taged_objects:
+            idx = int(obj.association[1:])
+            if idx not in idx_object_dict.keys():
+                idx_object_dict[idx] = obj
+            else:
+                # Collision check
+                if obj is not idx_object_dict[idx]:
+                    raise Exception(f"There is a collision between {obj} and {idx_object_dict[idx]}")
+
+        if not idx_object_dict:
+            raise Exception(f"There are no tagged objects in {self}")
+
+        if len(idx_object_dict.keys()) != max(idx_object_dict.keys()) + 1:
+            raise Exception(f"{self} does not use all argument slots")
+        if len(idx_object_dict.keys()) != len(args):
+            raise Exception(
+                f"{self} requieres {len(idx_object_dict.keys())} arguments to be called, but was given {len(args)}")
+
+        # Create the according replacement list
+        remap_dict = {obj : arg for (_, obj), arg in zip(sorted(idx_object_dict.items(), key=lambda x: x[0]), args)}
+        return self.remap_objects(remap_dict)
+
+    def insert_argument(self, *args) -> Node:
         """
         Makes node creation easier for user.
         When calling on a node with arguments, given objects are automatically input into argument slots.
         """
         # Call is valid?
+        if not isinstance(self.node_object, Function):
+            raise Exception(f"{self} is not a functoin that can intake arguments")
         if not isinstance(self.math_object, Function):
             raise TypeError("Node's math_object must be of type function to be called")
         if len(args) != max(len(self.math_object.binding_quantity[0].binding_quantity), 1):
             raise Exception(f"{self.math_object} must be given exacltly {max(len(self.math_object.binding_quantity[0].binding_quantity), 1)} arguments")
+        if self.argument_slots:
+            # Here the function has an argument slot filled in. Thereby try to insert the argument at the end of argument_slots' nodes
+            idx = 0
+            new_argument_slots = []
+            for arg_slot in self.argument_slots:
+                end_edge = arg_slot.edge_sequence[-1]
+
+                if isinstance(end_edge.to_node.node_object, Function):
+                    # Insert argument
+                    # TODO: Maybe one must insert multiple arguments
+                    new_end_node = end_edge.to_node.insert_argument(args[idx])
+                    idx += 1
+                    end_edge = replace(end_edge, to_node=new_end_node)
+
+                new_argument_slots.append(replace(arg_slot, edge_sequence=arg_slot.edge_sequence[:-1] + (end_edge, ), desired_output_type=Set))
+            return replace(self, argument_slots=tuple(new_argument_slots))
 
         # Define new argument slots checking for input types and generating nodes/edges accordingly
         new_argument_slots = []
-        binding_quantity = self.math_object.binding_quantity[0].binding_quantity if self.math_object.binding_quantity[0].binding_quantity else (self.math_object.binding_quantity, )
-        for i, (arg, binding) in enumerate(zip(args, binding_quantity)):
-            if isinstance(arg, Object):
-                # If arg is an object, we add it as a direct new node argument of the function
+        binding_quantity = self.math_object.binding_quantity[0].binding_quantity if self.math_object.binding_quantity[0].binding_quantity else (self.math_object.binding_quantity[0], )
+        for i, (_arg, binding) in enumerate(zip(args, binding_quantity)):
+            if isinstance(_arg, Object):
+                # If _arg is an object, we add it as a direct new node argument of the function
+                if isinstance(_arg, Function):
+                    arg = _arg.binding_quantity[1]
+                else:
+                    arg = _arg
+
                 if isinstance(arg, Set) and arg.nested_depth == 0:
                     arg_binding = arg.binding_quantity
                     if len(arg_binding) == 1:
                         arg_binding = arg_binding[0]
+                elif isinstance(arg, Set):
+                    # Check if binding is powerSet of arg
+                    if len(binding.binding_quantity) == 1 and arg.subset_of(binding.binding_quantity[0]):
+                        arg_binding = binding
+                    else:
+                        arg_binding = arg
                 else:
                     arg_binding = arg
-                if arg_binding != binding:
-                    raise Exception(f"{self.math_object} must be given object of type {binding} at position {i}")
+                if arg_binding != binding and not arg_binding.subset_of(binding):
+                    breakpoint()
+                    raise Exception(f"{self.math_object} must be given object of type {binding} at position {i}, but was given {arg}, {_arg}")
 
-                arg_slot = ArgumentSlot(edge_sequence=(Edge(to_node=Node(arg), weight=1, parent_node=self), ), parent_node=self, desired_output=binding)
+                if isinstance(_arg, Set):
+                    arg_slot = ArgumentSlot(edge_sequence=(Edge(to_node=Node(arg), weight=1, parent_node=self), ), parent_node=self, desired_output=binding, desired_output_type=Set)
+                else:
+                    arg_slot = ArgumentSlot(edge_sequence=(Edge(to_node=Node(_arg), weight=1, parent_node=self,), ), parent_node=self, desired_output=binding, desired_output_type=type(_arg))
                 new_argument_slots.append(arg_slot)
 
-            elif isinstance(arg, Node):
+            elif isinstance(_arg, Node):
+                arg = _arg
+
                 # If arg is a node, we add it as a direct argument of the function
-                if not arg.math_object.binding_quantity:
+                if isinstance(arg.node_object, Function):
+                    arg_binding = (arg.node_object.binding_quantity[1], )
+                elif not arg.math_object.binding_quantity:
                     arg_binding = (arg.node_object, )
                 else:
                     arg_binding = arg.node_object.binding_quantity
@@ -440,8 +527,10 @@ class Node:
                     if type(self_argument_slot_output_object) is not type(other_argument_slot_output_object):
                         if print_trace: print(f"False: Argumentchains output types unequal {type(self_argument_slot_output_object)} & {type(other_argument_slot_output_object)}")
                         return False
-                    if self_argument_slot_output_object.binding_quantity != other_argument_slot_output_object.binding_quantity:
-                        if print_trace: print(f"False: Argumentchains' binding_quantity unequal {self_argument_slot_output_object} & {other_argument_slot_output_object}")
+                    if self_argument_slot_output_object.binding_quantity != other_argument_slot_output_object.binding_quantity and \
+                        _more_general_binding(self_argument_slot_output_object.binding_quantity, other_argument_slot_output_object.binding_quantity) and \
+                        _more_general_binding(other_argument_slot_output_object.binding_quantity, self_argument_slot_output_object.binding_quantity):
+                        if print_trace: print(f"False: Argumentchains' binding_quantity unequal {self_argument_slot_output_object} & {other_argument_slot_output_object} and not subset of each other")
                         return False
                     if isinstance(self_argument_slot_output_object, Set) and isinstance(other_argument_slot_output_object, Set):
                         if self_argument_slot_output_object.nested_depth != other_argument_slot_output_object.nested_depth:
@@ -455,7 +544,7 @@ class Node:
 
         # Special case: Obj_ids
         if self_obj.obj_id and other_obj.obj_id:
-            if self_obj.binding_quantity == other_obj.binding_quantity and (self_obj.quantor == Quantor.FORALL or other_obj.quantor == Quantor.FORALL):
+            if (self_obj.binding_quantity == other_obj.binding_quantity or _more_general_binding(self_obj.binding_quantity, other_obj.binding_quantity) or _more_general_binding(other_obj.binding_quantity, self_obj.binding_quantity)) and (self_obj.quantor == Quantor.FORALL or other_obj.quantor == Quantor.FORALL):
                 if print_trace: print(f"True: Node object's type and binding status equal. Since both are for all over same domain, the objects are the same {self} == {other}")
                 return True
             if self_obj.obj_id != other_obj.obj_id:
@@ -556,9 +645,9 @@ class Node:
         new_argument_slots = []
         for argument_slot in self.argument_slots:
             new_edge_sequence = []
-            for edge, weight in argument_slot.edge_sequence:
+            for edge in argument_slot.edge_sequence:
                 new_node = edge.to_node.remap_objects(mapping, memo)
-                new_edge_sequence.append(Edge(new_node, weight, argument_slot.parent_node))
+                new_edge_sequence.append(Edge(new_node, edge.weight, argument_slot.parent_node))
             new_argument_slots.append(replace(argument_slot, edge_sequence=tuple(new_edge_sequence)))
 
         new_node = Node(math_object=self.math_object, argument_slots=tuple(new_argument_slots))
@@ -584,7 +673,7 @@ class Node:
     def get_all_nodes(self) -> List[Node]:
         """ Returns a list of all nodes that can be reached from this node """
         queue = deque([self])
-        visited = [self]
+        visited = []
         while queue:
             node = queue.popleft()
 
@@ -595,6 +684,8 @@ class Node:
                     if new_node in visited:
                         continue
                     queue.append(new_node)
+            visited.append(node)
+
         return visited
 
 # UNION OF DIFFERENT OBJECT FUNCTIONS
@@ -948,4 +1039,56 @@ def get_unequal_parts_cmr_reduced(expression1: Node, expression2: Node, comparis
 
     return None, None, True
 
+
+def _more_general_binding(binding1: Tuple[Set, ...], binding2: Tuple[Set, ...]) -> bool:
+    """ Returns if the first binding is more general than the other binding by comparing binding quantities (when comparing (A1, A2) whith (B1, B2), where B1 subset of A1 and B2 subset of A2, this is True; False otherwise) """
+    if len(binding1) != len(binding2):
+        return False
+
+    for b1, b2 in zip(binding1, binding2):
+        if not b2.subset_of(b1):
+            return False
+    return True
+
+
+def switch_nodes_order(node1: Node, node2: Node) -> Union[None, bool]:
+    """ Orders the given two nodes such that the first output is more generall than the second one. Requieres primitive equality """
+    if not node1.primitive_eq(node2):
+        return None
+
+    switch_orders_flag = None
+
+    obj1 = node1.node_object
+    obj2 = node2.node_object
+
+    if obj1.obj_id is obj2.obj_id is None:
+        for as1, as2 in zip(node1.argument_slots, node2.argument_slots):
+            as1_out_obj = as1.output_object
+            as2_out_obj = as2.output_object
+
+            # TODO: Simplify into helper function
+            if as1_out_obj.binding_quantity != as2_out_obj.binding_quantity:
+                if _more_general_binding(as1_out_obj.binding_quantity, as2_out_obj.binding_quantity):
+                    if switch_orders_flag:
+                        return None
+                    switch_orders_flag = False
+                else:
+                    if switch_orders_flag is False:
+                        return None
+                    switch_orders_flag = True
+
+    if obj1.obj_id and obj2.obj_id:
+        if obj1.binding_quantity != obj2.binding_quantity:
+            if _more_general_binding(obj1.binding_quantity, obj2.binding_quantity):
+                if switch_orders_flag:
+                    return None
+                switch_orders_flag = False
+            else:
+                if switch_orders_flag is False:
+                    return None
+                switch_orders_flag = True
+
+    if switch_orders_flag is None: # Unset case
+        return False
+    return switch_orders_flag
 

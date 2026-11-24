@@ -118,10 +118,10 @@ def inverse(f: Union[Function, Node]) -> Tuple[Union[Function, Node], Tuple[Stat
         out_el_node = Node(out_el)
 
         # f^-1(f(x)) = x
-        A = Statement(Relation.EQUAL, Statement(f_inv_node(f_node(in_el_node))), Statement(in_el_node))
+        A = Statement(Relation.EQUAL, Statement(f_inv_node.insert_argument(f_node.insert_argument(in_el_node))), Statement(in_el_node))
 
         # f(f^-1(y)) = y
-        B = Statement(Relation.EQUAL, Statement(f_node(f_inv_node(out_el_node))), Statement(out_el_node))
+        B = Statement(Relation.EQUAL, Statement(f_node.insert_argument(f_inv_node.insert_argument(out_el_node))), Statement(out_el_node))
 
         return f_inv, (Statement(LogicalOperation.AND, A, B), )
 
@@ -237,9 +237,9 @@ def continuous(f: Union[Function, Node], topology_in: Set, topology_out: Set, f_
         inv_conditions = []
 
     if isinstance(f, Function):
-        U = Set((f.output_set,), Quantor.FORALL)
+        U = Set((f.codomain,), Quantor.FORALL)
     elif isinstance(f, Node):
-        U = Set((f.math_object.output_set, ), Quantor.FORALL)
+        U = Set((f.math_object.codomain, ), Quantor.FORALL)
 
     # U open
     u_in = Statement(Relation.ELEMENTOF, Statement(Node(U)), Statement(Node(topology_out)))

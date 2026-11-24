@@ -2,14 +2,16 @@ from __future__ import annotations
 import copy
 import uuid
 import warnings
+from abc import ABC, abstractmethod
+from codecs import backslashreplace_errors
 from collections import defaultdict
 from functools import cached_property
 from itertools import product, permutations
 from typing import Union, Any, Generator, Dict, List, Tuple
-from ExpressionTree import Node, eq, get_unequal_parts_cmr_reduced
+from ExpressionTree import Node, eq, get_unequal_parts_cmr_reduced, switch_nodes_order
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from MObject import Function, Set
+from MObject import Function, Set, Object
 
 
 # Standart Operations (Relations, Logical, Boolen-Values)
@@ -113,6 +115,7 @@ class LogicalOperation(Enum):
                 return False, False
             case LogicalOperation.NEQUAL:
                 return False, False
+        raise NotImplementedError
 
     def __str__(self):
         if self is LogicalOperation.AND:
@@ -182,7 +185,7 @@ class Statement:
     Logical functions such as (land and lor) are nodes in that graph with two child nodes.
     Statements or leave nodes must be passed into a relation to make them into boolean expressions.
     """
-    node_function: Union[LogicalOperation, Relation, Node, Bool, MetaObject]
+    node_function: Union[LogicalOperation, Relation, Node, Bool, MetaObject, Property]
     child_left: Union[Statement, None] = None
     child_right: Union[Statement, None] = None
 
@@ -195,12 +198,17 @@ class Statement:
         Updates and adds new objects to a precedence list
         """
         # Update precedence
-        if not isinstance(self.node_function, Node):
+        if type(self.node_function) in [LogicalOperation, Relation, Function, Set, MetaObject, Bool] or issubclass(type(self.node_function), Property):
             add_precedence(self.node_function)
         else:
-            # Add all nodes math_object's to precedence list
-            for node in self.node_function.get_all_nodes():
-                add_precedence(node.math_object)
+            if isinstance(self.node_function, Node):
+                # Add all nodes math_object's to precedence list
+                for node in self.node_function.get_all_nodes():
+                    add_precedence(node.math_object)
+            elif isinstance(self.node_function, Property):
+                pass
+            else:
+                raise NotImplementedError(f"Not implemented {type(self.node_function)}, {self.node_function}")
 
         if isinstance(self.node_function, LogicalOperation):
             if not self.child_right or not self.child_left:
@@ -221,11 +229,14 @@ class Statement:
         if _is_of_type(self.node_function, Node):
             raise Exception("Expression graphs can't have child nodes")
 
-        if _is_of_type(self.node_function, Bool) and not self.is_leave_node:
+        if _is_of_type(self.node_function, Bool):
             raise Exception("Boolean values can't have child nodes")
 
-        if _is_of_type(self.node_function, MetaObject) and not self.is_leave_node:
+        if _is_of_type(self.node_function, MetaObject):
             raise Exception("MetaObject values can't have child nodes")
+
+        if _is_of_type(self.node_function, Property):
+            raise Exception("Property values can't have child nodes")
 
     def __str__(self):
         if self.is_leave_node:
@@ -236,7 +247,7 @@ class Statement:
     def output_type(self) -> type:
         """ Returns the output type of this node """
         if isinstance(self.node_function, LogicalOperation) or isinstance(self.node_function, Relation) or isinstance(
-                self.node_function, Bool):
+                self.node_function, Bool) or isinstance(self.node_function, Property):
             return Bool
         if isinstance(self.node_function, MetaObject):
             return self.node_function.obj_type
@@ -268,6 +279,13 @@ class Statement:
                 return Statement(LogicalOperation.XOR,
                                  Statement(LogicalOperation.AND, self.child_left, self.child_right.negation),
                                  Statement(LogicalOperation.AND, self.child_left.negation, self.child_right))'''
+            if self.node_function is LogicalOperation.XOR:
+                # not (A xor B) = (A and B) xor (not A and not B)
+                a = self.child_left
+                b = self.child_right
+                return Statement(LogicalOperation.XOR, Statement(LogicalOperation.AND, a, b), Statement(LogicalOperation.AND, a.negation, b.negation))
+
+
             negate_left, negate_right = self.node_function.argument_negation()
             new_left = self.child_left.negation if negate_left else self.child_left
             new_right = self.child_right.negation if negate_right else self.child_right
@@ -282,6 +300,9 @@ class Statement:
 
         if isinstance(self.node_function, Bool):
             return replace(self, node_function=self.node_function.negation).canonical
+        # TODO: Implement Property negation
+        if isinstance(self.node_function, Property):
+            return self.node_function.definition().negation
 
         raise Exception(f"Can't negate type {type(self.node_function)}")
 
@@ -303,6 +324,8 @@ class Statement:
     @cached_property
     def kbo_precedence(self) -> int:
         """ Returns the kbo precedence of this statement node object """
+        if isinstance(self.node_function, Node):
+            return sum(Statement(obj.math_object).kbo_precedence for obj in self.node_function.get_all_nodes())
         return get_precedence(self.node_function)
 
     @cached_property
@@ -352,6 +375,13 @@ class Statement:
         if other is None:
             return False
 
+        if isinstance(self.node_function, Property):
+            if isinstance(other.node_function, Property):
+                if type(self.node_function) != type(other.node_function):
+                    return False
+                return vars(self.node_function) == vars(other.node_function)
+            return self.node_function.definition() == other
+
         if not _eq_node_function(self.node_function, other.node_function):
             return False
 
@@ -360,18 +390,54 @@ class Statement:
     def __hash__(self) -> int:
         return hash((hash(self.node_function), hash(self.child_left), hash(self.child_right)))
 
-    def __call__(self, *args):
-        """ Tries to call every callable object in it's leave-node nodes objects """
-        node_replacement_list: List[Tuple[Statement, Statement]] = []
-        for leave_node in self.get_leave_nodes():
-            if isinstance(leave_node.node_function, Node):
-                try:
-                    node_replacement_list.append((leave_node, Statement(leave_node.node_function(*args))))
-                except Exception(BaseException):
-                    continue
-        return self.replace_with_list(node_replacement_list)
+    @cached_property
+    def taged_objects(self):
+        """ Returns all the tree's taged objects. Tags are indicted by a # infront of the name, the index is the following number """
+        taged = []
+        for leave in self.get_leave_nodes():
+            if isinstance(leave.node_function, Node):
+                taged.extend(leave.node_function.taged_objects)
+            elif isinstance(leave.node_function, MetaObject):
+                if leave.node_function.name[0] == '#':
+                    taged.append(leave)
+        return taged
 
-    def _increasing_meta_mapping(self) -> Statement:
+    def __call__(self, *args):
+        """ Replaces every taged object with according indexed argument """
+        # Check validity
+        idx_object_dict = {}
+        for obj in self.taged_objects:
+            idx = int((obj.association if isinstance(obj, Object) else obj.name)[1:])
+            if idx not in idx_object_dict.keys():
+                idx_object_dict[idx] = obj
+            else:
+                # Collision check
+                if obj is not idx_object_dict[idx]:
+                    raise Exception(f"There is a collision between {obj} and {idx_object_dict[idx]}")
+
+        if not idx_object_dict:
+            raise Exception(f"There are no callable objects in {self}")
+
+        if len(idx_object_dict.keys()) != max(idx_object_dict.keys()) + 1:
+            raise Exception(f"{self} does not use all argument slots")
+        if len(idx_object_dict.keys()) != len(args):
+            raise Exception(f"{self} requieres {len(idx_object_dict.keys())} arguments to be called, but was given {len(args)}")
+
+        # Create the according replacement list (MetaObjects, MetaObjects)
+        replacement_list = [(obj, arg) for (_, obj), arg in zip(sorted(idx_object_dict.items(), key=lambda x: x[0]), args) if isinstance(obj, MetaObject) and isinstance(arg, MetaObject)]
+
+        # For nodes
+        remap_dict = {Node(obj): Node(arg) for (_, obj), arg in zip(sorted(idx_object_dict.items(), key=lambda x: x[0]), args)}
+        for node in self.get_leave_nodes():
+            if not isinstance(node.node_function, Node):
+                continue
+            n = node.node_function
+            # Create the according replacement dict
+            replacement_list.append((Statement(n), Statement(n.remap_objects(remap_dict))))
+
+        return self.replace_with_list(replacement_list)
+
+    def increasing_meta_mapping(self) -> Statement:
         """ Maps arbitrary metaobjects to increasing globally equal meta objects (so with names 0, 1, 2 etc. ) """
         self_shadow = self.create_shadow()
         mapped_nodes = set()
@@ -393,7 +459,7 @@ class Statement:
     @cached_property
     def nameless_hash(self) -> int:
         """ Returns the hash of the increasing_meta_mappings object """
-        return hash(self._increasing_meta_mapping())
+        return hash(self.increasing_meta_mapping())
 
     def meta_nameless_eq(self, other: Statement) -> bool:
         """ Checks if self is equal to the other statement, under mapping metaobjects into central once, such that A => T, B => T are equal in this function """
@@ -409,6 +475,24 @@ class Statement:
 
         elif isinstance(self.node_function, Bool) and not _is_of_type(other.node_function, Bool):
             return False
+
+        elif isinstance(self.node_function, Property) and not _is_of_type(other.node_function, Property):
+            return issubclass(type(self.node_function), type(other.node_function))
+
+        elif isinstance(self.node_function, Property) and isinstance(other.node_function, Property):
+            if type(self.node_function) != type(other.node_function):
+                return False
+
+            for obj_self, obj_other in _get_combined_vars(self.node_function, other.node_function).values():
+                if not isinstance(obj_self, Statement):
+                    obj_self = Statement(obj_self)
+                if not isinstance(obj_other, Statement):
+                    obj_other = Statement(obj_other)
+
+                if not obj_self.primitive_eq(obj_other):
+                    return False
+            return True
+
 
         elif isinstance(self.node_function, MetaObject):
             # Special case
@@ -429,7 +513,7 @@ class Statement:
             return False
 
         return _primitive_eq_child_nodes(self.child_left, other.child_left) and _primitive_eq_child_nodes(
-            self.child_right, other.child_right)
+        self.child_right, other.child_right)
 
     def primitive_contains(self, other: Statement) -> Generator[Statement]:
         """ Checks if given statement is contained within this statement """
@@ -444,33 +528,36 @@ class Statement:
 
     def get_replacement_list(self, other: Statement, allow_bool_val_replacement: int,
                              allow_self_node_size_increase: bool,
-                             replacement_list: Union[List[Tuple[Statement, Statement]], None] = None) -> List[
-        Union[Tuple[Statement, Statement], Tuple[None, None]]]:
+                             replacement_list_statements: Union[List[Tuple[Statement, Statement]], None] = None,
+                             replacement_list_nodes: Union[List[Tuple[Node, Node]], None] = None) -> Tuple[List[
+        Union[Tuple[Statement, Statement], Tuple[None, None]]], List[Union[Tuple[Node, Node], Tuple[None, None]]]]:
         """ Returns the necessary replacements on this statement to make a step that is only primitvely equal completely equal """
-        if replacement_list is None:
-            replacement_list = []
+        if replacement_list_statements is None:
+            replacement_list_statements = []
+        if replacement_list_nodes is None:
+            replacement_list_nodes = []
 
         if _eq_node_function(self.node_function, other.node_function):
             if (self.child_left is None) ^ (other.child_left is None) or (self.child_right is None) ^ (
                     other.child_right is None):
-                return [(None, None)]
+                return [(None, None)], [(None, None)]
 
             if self.child_left and other.child_left:
-                replacement_list = self.child_left.get_replacement_list(other.child_left, allow_bool_val_replacement,
-                                                                        allow_self_node_size_increase, replacement_list)
+                replacement_list_statements, replacement_list_nodes = self.child_left.get_replacement_list(other.child_left, allow_bool_val_replacement,
+                                                                        allow_self_node_size_increase, replacement_list_statements, replacement_list_nodes)
             if self.child_right and other.child_right:
-                replacement_list = self.child_right.get_replacement_list(other.child_right, allow_bool_val_replacement,
+                replacement_list_statements, replacement_list_nodes = self.child_right.get_replacement_list(other.child_right, allow_bool_val_replacement,
                                                                          allow_self_node_size_increase,
-                                                                         replacement_list)
+                                                                         replacement_list_statements, replacement_list_nodes)
         elif self is not other:
             if self.tree_size < other.tree_size:
                 if not allow_self_node_size_increase:
-                    return [(None, None)]
+                    return [(None, None)], [(None, None)]
 
             # Check if self gets identified with ambiguous
             if other.node_function is Bool.AMBIGUOUS and self.node_function is not Bool.AMBIGUOUS:
                 if not allow_self_node_size_increase:
-                    return [(None, None)]
+                    return [(None, None)], [(None, None)]
 
             # Check if booleans get identified
             #   -> 0 => no boolean variables are allowed to be replaced with metaobjects
@@ -479,35 +566,60 @@ class Statement:
             #   -> 3 => boolean variable replacement is allowed
             if isinstance(self.node_function, Bool):
                 if allow_bool_val_replacement < 2:
-                    return [(None, None)]
+                    return [(None, None)], [(None, None)]
 
             if isinstance(other.node_function, Bool):
                 if allow_bool_val_replacement % 2 == 0:
-                    return [(None, None)]
+                    return [(None, None)], [(None, None)]
 
-            replacement_list.append(_ordered_replacement_tuple(other, self))
+            if isinstance(self.node_function, Node) and isinstance(other.node_function, Node):
+                uneq_expr_self, uneq_expr_other, _ = get_unequal_parts_cmr_reduced(self.node_function, other.node_function, eq)
+                # TODO: Write correct comparision methode
+                if len(uneq_expr_self.get_all_nodes()) > len(uneq_expr_other.get_all_nodes()):
+                    replacement_list_nodes.append((uneq_expr_other, uneq_expr_self))
+                else:
+                    replacement_list_nodes.append((uneq_expr_self, uneq_expr_other))
+            elif isinstance(self.node_function, Property) and isinstance(other.node_function, Property):
+                # Replace all the subnodes
+                for arg1, arg2 in _get_combined_vars(self.node_function, other.node_function).values():
+                    if not isinstance(arg1, Statement):
+                        arg1 = Statement(arg1)
+                    if not isinstance(arg2, Statement):
+                        arg2 = Statement(arg2)
+                    replacement_list_statements, replacement_list_nodes = arg1.get_replacement_list(arg2, allow_bool_val_replacement, allow_self_node_size_increase, replacement_list_statements, replacement_list_nodes)
+            else:
+                replacement_list_statements.append(_ordered_replacement_tuple(other, self))
 
             # Also add negation to list
             if isinstance(self.node_function, MetaObject) or isinstance(other.node_function, MetaObject):
-                replacement_list.append(_ordered_replacement_tuple(other.negation, self.negation))
+                replacement_list_statements.append(_ordered_replacement_tuple(other.negation, self.negation))
 
-        return replacement_list
+        return replacement_list_statements, replacement_list_nodes
 
     def get_replacement_lists_recc(self, other: Statement, allow_bool_val_replacement: int,
-                                   allow_self_node_size_increase: bool) -> Generator[List[Tuple[Statement, Statement]]]:
+                                   allow_self_node_size_increase: bool) -> Generator[Tuple[List[Tuple[Statement, Statement]], List[Tuple[Node, Node]]]]:
         """ Runs the get_replacement_list function reccursively through tree structure """
         if self.primitive_eq(other):
             yield self.get_replacement_list(other, allow_bool_val_replacement, allow_self_node_size_increase)
 
         if self.child_left:
-            for res in self.child_left.get_replacement_lists_recc(other, allow_bool_val_replacement,
+            for res_statement, res_node in self.child_left.get_replacement_lists_recc(other, allow_bool_val_replacement,
                                                                   allow_self_node_size_increase):
-                yield res
+                yield res_statement, res_node
 
         if self.child_right:
-            for res in self.child_right.get_replacement_lists_recc(other, allow_bool_val_replacement,
+            for res_statement, res_node in self.child_right.get_replacement_lists_recc(other, allow_bool_val_replacement,
                                                                    allow_self_node_size_increase):
-                yield res
+                yield res_statement, res_node
+
+        # Also iterate over all the property vars
+        if isinstance(self.node_function, Property):
+            for val in vars(self.node_function).values():
+                if not isinstance(val, Statement):
+                    val = Statement(val)
+                for res_statement, res_node in val.get_replacement_lists_recc(other, allow_bool_val_replacement, allow_self_node_size_increase):
+                    yield res_statement, res_node
+
 
     def replace_with_list(self, replacement_list: List[Tuple[Statement, Statement]]) -> Statement:
         """ Replaces this statement's AST parts that are equivalent to any first-tuple-value in the replacement dict """
@@ -525,6 +637,38 @@ class Statement:
             new_left = None
 
         return replace(self, node_function=self.node_function, child_left=new_left, child_right=new_right)
+
+    def replace_node_expressions(self, replacement_list: List[Tuple[Node, Node]]):
+        """ Replaces this statement's leave nodes that occupy an expression with the accoring given replacement_list inner the expression """
+        statement_replacement_list = []
+        replacement_dict = {s: t for s, t in replacement_list}
+        for leave in self.get_leave_nodes():
+            if isinstance(leave.node_function, Node):
+                new_leave = Statement(leave.node_function.remap_objects(replacement_dict))
+                statement_replacement_list.append((leave, new_leave))
+        return self.replace_with_list(statement_replacement_list)
+
+    def combined_replace(self, replacement_list_statements: List[Tuple[Statement, Statement]], replacement_list_nodes: List[Tuple[Node, Node]]) -> Statement:
+        """ Combines replace_with_list and replace_node_expression function into one. Also updates property vars """
+        # Update properties
+        property_replacement_list = []
+        for leave in self.get_leave_nodes():
+            if isinstance(leave.node_function, Property):
+                new_node_function = copy.copy(leave.node_function)
+                for key, value in vars(new_node_function).items():
+                    if not isinstance(value, Statement):
+                        value = Statement(value)
+                    updated_value = value.combined_replace(replacement_list_statements, replacement_list_nodes)
+                    if updated_value != value:
+                        new_node_function.__dict__[key] = updated_value
+                if leave != Statement(new_node_function):
+                    property_replacement_list.append((leave, Statement(new_node_function)))
+        res = self.replace_with_list(property_replacement_list)
+
+        res = res.replace_node_expressions(replacement_list_nodes)
+        res = res.replace_with_list(replacement_list_statements)
+
+        return res
 
     def strong_replace_with_list(self, replacement_list: List[Tuple[Statement, Statement]]) -> Statement:
         """ Repeatedly replaces self with given replacement list until can't be replaced further """
@@ -625,6 +769,21 @@ class Statement:
         else:
             new_right, right_changed = self.child_right, False
 
+        if isinstance(self.node_function, Property):
+            property_copy = copy.copy(self.node_function)
+            for key, val in vars(self.node_function).items():
+                unpack_requiered = False
+                if not isinstance(val, Statement):
+                    val = Statement(val)
+                    unpack_requiered = True
+                if not unpack_requiered:
+                    res, changed = val._static_simplify(match_statement, simplification)
+                    if changed:
+                        property_copy.__dict__[key] = res
+                else:
+                    property_copy.__dict__[key] = val._static_simplify(match_statement, simplification)[0].node_function
+            return replace(self, node_function=property_copy, child_left=new_left, child_right=new_right), left_changed or right_changed or (property_copy != self.node_function)
+
         return replace(self, child_left=new_left, child_right=new_right), left_changed or right_changed
 
     def simplify(self, match_statement: Statement, simplification: Statement, allow_bool_val_replacement: int = 0,
@@ -648,19 +807,29 @@ class Statement:
                                          allow_self_node_size_increase: bool = True, allow_non_injective_mappings: bool = True) -> Generator[
         Tuple[Statement, List[Tuple[Statement, Statement]]]]:
         """ Checks ats from this node for match_statement structure. If inherits match_statement structure, we will replace it with the simplification accordingly (under preservation of the replacement list) """
-        for replacement_list in self.get_replacement_lists_recc(match_statement, allow_bool_val_replacement,
+        for replacement_list_statements, replacement_list_nodes in self.get_replacement_lists_recc(match_statement, allow_bool_val_replacement,
                                                                 allow_self_node_size_increase):
+            '''print('Got following replacement_lists: ')
+            for s, t in replacement_list_statements:
+                print(f'{s}->{t}')
+            print('Nodewiese: ')
+            for s, t in replacement_list_nodes:
+                print(f'{s}->{t}')'''
+
             # Check for direct match_statement_replacements
-            if match_statement in [t for _, t in replacement_list]:
+            if replacement_list_statements and match_statement in [t for _, t in replacement_list_statements]:
                 continue
 
-            replacement_list, valid = _replacement_list_valid(replacement_list, allow_non_injective_mappings)
+            replacement_list_statements, valid = _replacement_list_valid(replacement_list_statements, allow_non_injective_mappings)
             if not valid:
                 continue
 
+            '''# Also generate negated version
+            for s, t in replacement_list:
+                replacement_list.append((s.negation, t.negation))'''
 
             # Check for boolean replacement
-            boolean_assigned_nodes = _get_boolean_assigned_nodes(replacement_list)
+            boolean_assigned_nodes = _get_boolean_assigned_nodes(replacement_list_statements)
             match allow_bool_val_replacement:
                 case 0:
                     if boolean_assigned_nodes:
@@ -672,14 +841,26 @@ class Statement:
                     if any(nodes in boolean_assigned_nodes for nodes in self.get_nodes()):
                         continue
 
-            new_self = self.replace_with_list(replacement_list)
-            new_match = match_statement.replace_with_list(replacement_list)
-            new_simplification = simplification.replace_with_list(replacement_list)
+            '''new_self = self.replace_node_expressions(replacement_list_nodes)
+            new_self = new_self.replace_with_list(replacement_list_statements)
+            new_match = match_statement.replace_node_expressions(replacement_list_nodes)
+            new_match = new_match.replace_with_list(replacement_list_statements)
+            new_simplification = simplification.replace_node_expressions(replacement_list_nodes)
+            new_simplification = new_simplification.replace_with_list(replacement_list_statements)'''
+
+            new_self = self.combined_replace(replacement_list_statements, replacement_list_nodes)
+            new_match = match_statement.combined_replace(replacement_list_statements, replacement_list_nodes)
+            new_simplification = simplification.combined_replace(replacement_list_statements, replacement_list_nodes)
 
             # Replace match_statement with simplification
             result, applied_match_statement = new_self._static_simplify(new_match, new_simplification)
             if applied_match_statement and result.canonical != self:
-                yield result.canonical, replacement_list
+                yield result.canonical, replacement_list_statements
+            else:
+                print(f'Skipped {result}')
+                print(new_self)
+                print(new_match)
+                print(new_simplification)
 
     def create_shadow(self) -> Statement:
         """ Returns a shadow version of the statement that removes names from undefined objects and creates shadow objects of them to avoid id-mismatches when they weren't defined properly independent upon creation """
@@ -694,18 +875,19 @@ class Statement:
                 shadow_replacements.append((leave_node, shadow))
                 shadow_replacements.append((leave_node.negation, shadow.negation))
 
-        return self.replace_with_list(shadow_replacements)
+        return self.replace_with_list(shadow_replacements).canonical
 
     def create_shadow_node(self, shadowed_names: set[str]) -> Union[Statement, None]:
         """ Only create the shadow version on the current node function """
         if isinstance(self.node_function, MetaObject):
             meta_name = self.node_function.name
             if meta_name in shadowed_names:
-                return
+                return None
 
             shadowed_names.add(meta_name)
             shadow_meta = self.node_function.create_shadow()
             return Statement(shadow_meta)
+        return None
 
 
 @dataclass(frozen=True, eq=False)
@@ -738,6 +920,33 @@ class MetaObject:
         return self.name
 
 
+class Property(ABC):
+    @abstractmethod
+    def __init__(self, *args):
+        pass
+
+    @abstractmethod
+    def definition(self) -> Statement:
+        """ Should define the defintion of this property """
+        pass
+
+    @abstractmethod
+    def __str__(self):
+        pass
+
+    def __repr__(self):
+        return f"{str(self)} : {self.definition()}"
+
+    def __hash__(self):
+        return hash(vars(self).values())
+
+    def __eq__(self, other: Property):
+        if not isinstance(other, Property):
+            return False # TODO: Implement equivalent definition comparision
+        return vars(self) == vars(other)
+
+
+
 """
 PRIVATE PRECEDENCE TUPLE LIST (TOP TO BOTTOM)
 LogicalOperation > Relation > Function > Set > MetaObjects(Statement) > Bool
@@ -764,14 +973,16 @@ _precedence = [
     [],  # MetaObjects
 
     [Bool.TRUE,
-     Bool.FALSE]
+     Bool.FALSE],
+
+    [] # Properties
 ]
-_precedence_type_ordering: List[type] = [LogicalOperation, Relation, Function, Set, MetaObject, Bool]
+_precedence_type_ordering: List[type] = [LogicalOperation, Relation, Function, Set, MetaObject, Bool, Property]
 
 
 def add_precedence(obj: Union[LogicalOperation, Relation, Function, Set, MetaObject, Bool]):
     try:
-        idx = _precedence_type_ordering.index(type(obj))
+        idx = _precedence_type_ordering.index(Property if issubclass(type(obj), Property) else type(obj))
     except Exception:
         raise Exception(f'Unexpected type {type(obj)}')
 
@@ -781,9 +992,9 @@ def add_precedence(obj: Union[LogicalOperation, Relation, Function, Set, MetaObj
     _precedence[idx].append(obj)
 
 
-def get_precedence(obj: Union[LogicalOperation, Relation, Function, Set, MetaObject, Bool]) -> int:
+def get_precedence(obj: Union[LogicalOperation, Relation, Function, Set, MetaObject, Bool, Property]) -> int:
     try:
-        precedence_idx = _precedence_type_ordering.index(type(obj))
+        precedence_idx = _precedence_type_ordering.index(Property if issubclass(type(obj), Property) else type(obj))
         precedence = 0
         for i in range(precedence_idx):
             precedence += len(_precedence[i])
@@ -988,6 +1199,13 @@ def _eq_node_function(node_function1: Union[LogicalOperation, Relation, Node, Bo
             return False
         return node_function1 == node_function2
 
+    if isinstance(node_function1, Property):
+        if not isinstance(node_function2, Property):
+            return False
+        if type(node_function1) == type(node_function2):
+            return node_function1 == node_function2
+        return node_function1.definition() == node_function2.definition()
+
     if not node_function1 == node_function2:
         return False
 
@@ -996,10 +1214,10 @@ def _eq_node_function(node_function1: Union[LogicalOperation, Relation, Node, Bo
 
 def _ordered_replacement_tuple(obj1: Statement, obj2: Statement) -> Union[
     Tuple[None, None], Tuple[Statement, Statement]]:
-    """ Orders the objects such that a replacement is valid in a sense, where we don't generalize (A statements that holds if f(x)=1 can't be replaced with A, but vise versa) """
+    """ Orders the objects such that a replacement is valid in a sense, where we don't generalize (A statements that holds if f(x)=1 can't be replaced with A, but vise versa). Additionally reduces funciton calls on direct node comparisons to a minimum, such that f(x), f(y) get reduced to x, y """
     if isinstance(obj2.node_function, MetaObject):
         # The other can neither use the statement nor negation in its expression
-        obj1_leave_nodes_unpacked = [n.node_function for n in obj1.get_leave_nodes()]
+        obj1_leave_nodes_unpacked = [n.node_function for n in obj1.get_leave_nodes() if isinstance(n.node_function, MetaObject)]
         if obj2.node_function in obj1_leave_nodes_unpacked or obj2.node_function.negation in obj1_leave_nodes_unpacked:
             # Invalid repalcement
             return None, None
@@ -1014,19 +1232,18 @@ def _ordered_replacement_tuple(obj1: Statement, obj2: Statement) -> Union[
 
         return obj1, obj2
 
+    if isinstance(obj1.node_function, Node) and isinstance(obj2.node_function, Node):
+        res = switch_nodes_order(obj1.node_function, obj2.node_function)
+        if res is None:
+            return None, None
+        if res:
+            return obj1, obj2
+        return obj2, obj1
+
+
+    # TODO: Implement Properties and function calls here!
     if not isinstance(obj1.node_function, Node) or not isinstance(obj2.node_function, Node):
         return None, None
-
-    uneq_expr1, uneq_expr2, _ = get_unequal_parts_cmr_reduced(obj1.node_function, obj2.node_function, eq)
-    if uneq_expr1.argument_slots and uneq_expr2.argument_slots:
-        return None, None
-
-    if uneq_expr1.node_object.binding_quantity != uneq_expr2.node_object.binding_quantity:
-        return None, None
-
-    if not uneq_expr1.argument_slots:
-        # expr2 is some kind of application
-        return obj1, obj2
 
     return obj2, obj1
 
@@ -1054,7 +1271,7 @@ def _replacement_list_valid(replacement_lst: List[Tuple[Statement, Statement]], 
                 key_node_function = key.node_function
                 old_key_node_function = old_key.node_function
                 if key_node_function == old_key_node_function.negation:
-                    if value == old_value.negation:
+                    if value.canonical == old_value.negation.canonical:
                         continue
 
                     # Try to do another substitution A->B, not A->C (B!=not C), but B->not C (possible) => A->not C, not A -> C, B->not C
@@ -1134,12 +1351,12 @@ def _replacement_list_valid(replacement_lst: List[Tuple[Statement, Statement]], 
         if key in valid_mapped_keys or isinstance(value.node_function, Bool):
             continue
 
-        if value in mapped_to_values or not (set(value.get_leave_nodes()).intersection(mapped_to_values).issubset({Statement(Bool.TRUE), Statement(Bool.FALSE)})):
+        if value in mapped_to_values: # or not (set(value.get_leave_nodes()).intersection(mapped_to_values).issubset({Statement(Bool.TRUE), Statement(Bool.FALSE)})):
             if not allow_non_injective_mappings:
                 return [], False
 
         mapped_to_values.add(value)
-        mapped_to_values |= set(value.get_leave_nodes())
+        #mapped_to_values |= set(value.get_leave_nodes())
         valid_mapped_keys.add(key)
         valid_mapped_keys.add(key.negation)
 
@@ -1190,7 +1407,24 @@ def create_shadow_version(*statements: Statement) -> Tuple[Statement, ...]:
                 shadow_replacements.append((leave_node, shadow))
                 shadow_replacements.append((leave_node.negation, shadow.negation))
 
-    return tuple(statement.replace_with_list(shadow_replacements) for statement in statements)
+    return tuple(statement.replace_with_list(shadow_replacements).canonical for statement in statements)
+
+
+def _get_combined_vars(obj1, obj2):
+    """ Returns the combined vars dict of two given objects """
+    combined_vars = {}
+    for (key1, val1), (key2, val2) in zip(vars(obj1).items(), vars(obj2).items()):
+        if key1 not in combined_vars.keys():
+            combined_vars[key1] = (val1, None)
+        else:
+            combined_vars[key1] = (val1, combined_vars[key1][1])
+
+        if key2 not in combined_vars.keys():
+            combined_vars[key2] = (None, val2)
+        else:
+            combined_vars[key2] = (combined_vars[key2][0], val2)
+
+    return combined_vars
 
 
 # Negation axioms
