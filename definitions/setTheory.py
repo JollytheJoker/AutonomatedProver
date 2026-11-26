@@ -1,10 +1,11 @@
 from functools import cached_property
-from typing import Tuple, overload
+from typing import Tuple, overload, Dict
 from Statement import Statement, LogicalOperation, Relation, Property
 from MObject import Set, Quantor, Function, Object
 from ExpressionTree import Node
 from definitions.properties import instance_check_and_exception_raise, to_statement, \
-    DefinitionGenerator, unpack, get_codomain, OperationDefinitionGenerator, get_domain, reduce
+    DefinitionGenerator, unpack, get_codomain, OperationDefinitionGenerator, get_domain, reduce, \
+    NODE_DEFINITIONS
 
 
 class ConditionedSet(DefinitionGenerator):
@@ -37,7 +38,7 @@ class ConditionedSet(DefinitionGenerator):
         return "{" + f"{self.condition}(element) | element in {self.super_set}" + "}"
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ x in {x | x in super_set and condition(x)} <=> condition(x) """
         x = Set(binding_quantity=(unpack(self.super_set), ), quantor=Quantor.FORALL, nested_depth=0)
         # TODO: Implement Statement calls/Function applications
@@ -45,7 +46,8 @@ class ConditionedSet(DefinitionGenerator):
                               Statement(Relation.ELEMENTOF, to_statement(x), to_statement(self.output_set)),
                               self.condition(x))
 
-        return self.output_set, statement
+        NODE_DEFINITIONS[self.output_set] = statement
+        return self.output_set
 
 
 class SingleElementSet(DefinitionGenerator):
@@ -58,7 +60,7 @@ class SingleElementSet(DefinitionGenerator):
         return "{" + str(self.element) + "}"
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ y in {x} <=> y = x """
         y = Set(binding_quantity=unpack(self.element).binding_quantity, quantor=Quantor.FORALL, association='#0')
         return ConditionedSet(unpack(self.element).powerSet, Statement(Relation.EQUAL, to_statement(y), self.element)).generate
@@ -109,11 +111,14 @@ class EmptySet(DefinitionGenerator):
         return "{}"
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ for all x in empty_set : x not in empty_set"""
         empty_set = Set(association='{}')
         x = Set(binding_quantity=(empty_set,), quantor=Quantor.FORALL, nested_depth=0)
-        return Node(empty_set), Statement(Relation.NOTELEMENTOF, to_statement(x), to_statement(empty_set))
+
+        res = Node(empty_set)
+        NODE_DEFINITIONS[res] = Statement(Relation.NOTELEMENTOF, to_statement(x), to_statement(empty_set))
+        return res
 
 
 class NotEmptySet(Property):
@@ -148,13 +153,21 @@ class SetOperation(OperationDefinitionGenerator):
     def operation(self) -> Function:
         power_set_a = unpack(self.set_a).super_set.powerSet
         power_set_b = unpack(self.set_b).super_set.powerSet
-        return Function(binding_quantity=(Set(binding_quantity=(power_set_a, power_set_b)), power_set_a), association=self._symbol)
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), (power_set_a, power_set_b))]
+        except KeyError:
+            res = Function(binding_quantity=(Set(binding_quantity=(power_set_a, power_set_b)), power_set_a), association=self._symbol)
+            _OPERATION_DEFINITIONS[(type(self), (power_set_a, power_set_b))] = res
+            return res
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ Returns the set operation(A, B) and the according defining condition """
         application = Node(self.operation).insert_argument(unpack(self.set_a), unpack(self.set_b))
-        return application, ConditionedSet(unpack(self.set_a).super_set, self._condition, application).generate[1]
+
+        # Write condition into application
+        _ = ConditionedSet(unpack(self.set_a).super_set, self._condition, application).generate
+        return application
 
 
 class SetUnion(SetOperation):
@@ -209,10 +222,15 @@ class SetCompliment(OperationDefinitionGenerator):
     @cached_property
     def operation(self) -> Function:
         power_set = unpack(self.super_set).power_set
-        return Function(binding_quantity=(Set(binding_quantity=(power_set, power_set)), power_set), association='C')
-
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), power_set)]
+        except KeyError:
+            res = Function(binding_quantity=(Set(binding_quantity=(power_set, power_set)), power_set), association='C')
+            _OPERATION_DEFINITIONS[(type(self), power_set)] = res
+            return res
+        
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         return SetDifference(self.super_set, self.input_set).generate
 
 
@@ -374,23 +392,21 @@ class Partition(Property):
         return f"Partion of {self.input_set}"
 
     def definition(self) -> Statement:
-        non_empty = to_statement(EmptySet().generate[0])
+        non_empty = to_statement(EmptySet().generate)
 
         i, j = Set(binding_quantity=(unpack(self.set_family.index_set), ), quantor=Quantor.FORALL, nested_depth=0), Set(binding_quantity=(unpack(self.set_family.index_set), ), quantor=Quantor.FORALL, nested_depth=0)
         pairwise_disjunct = Statement(LogicalOperation.IMPLIES,
                                       Statement(Relation.NEQUAL, to_statement(i), to_statement(j)),
                                       Disjunct(self.set_family[i], self.set_family[j]).definition())
 
-        partition_union_set, partion_union_defintion = SetFamilyUnion(self.set_family).generate
+        partition_union_set = SetFamilyUnion(self.set_family).generate
         union_equals_input_set = Statement(Relation.EQUAL, to_statement(partition_union_set), self.input_set)
 
         # Non-empty and pairwise_disjunct and union_equals_input_set and union_definition
         return Statement(LogicalOperation.AND,
                          Statement(LogicalOperation.AND,
                                    non_empty, pairwise_disjunct),
-                         Statement(LogicalOperation.AND,
-                                   union_equals_input_set, partion_union_defintion
-                         ))
+                         union_equals_input_set)
 
 
 class PreimageSet(OperationDefinitionGenerator):
@@ -410,15 +426,26 @@ class PreimageSet(OperationDefinitionGenerator):
     @cached_property
     def operation(self) -> Function:
         """ Returns the 'preimiage' operation """
-        preimage_function = Function(binding_quantity=(Set(binding_quantity=(unpack(self.input_set), get_codomain(self.function))), get_domain(self.function)), association='preimage', desired_input_types=(Set, Function))
-        return preimage_function
+        s1_binding = (unpack(self.input_set).super_set, get_codomain(self.function))
+        binding = (s1_binding, get_domain(self.function))
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), binding)]
+        except KeyError:
+            preimage_function = Function(binding_quantity=(Set(binding_quantity=s1_binding), get_domain(self.function)), association='preimage', desired_input_types=(Set, Function))
+            _OPERATION_DEFINITIONS[(type(self), binding)] = preimage_function
+            return preimage_function
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ x in f^-1(A) <=> f(x) in A """
-        x = Set(binding_quantity=(get_domain(self.function),), quantor=Quantor.FORALL, association='#0')
+        x = Set(binding_quantity=(get_domain(self.function),), quantor=Quantor.FORALL, association='#0', nested_depth=0)
 
         res = Node(self.operation).insert_argument(unpack(self.input_set), reduce(self.function))
 
         condition = Statement(Relation.ELEMENTOF, Statement(self.function.node_function.insert_argument(x)), self.input_set)
-        return res, ConditionedSet(get_domain(self.function), condition, res).generate[1]
+        # Write condition into set
+        _ = ConditionedSet(get_domain(self.function), condition, res).generate
+        return res
+
+
+_OPERATION_DEFINITIONS: Dict[Tuple[type, Tuple[Set, ...]], Function] = {}

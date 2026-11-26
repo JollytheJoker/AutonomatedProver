@@ -116,6 +116,17 @@ def simplify_fully(s: Statement, system: List[Tuple[Statement, Statement]]):
 
 
 def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[Tuple[Statement, Statement]]):
+    requiered_node_functions = {node.node_function for s, _ in system for node in s.get_nodes()}
+
+    def reducable_node_function():
+        for node in statement.get_nodes():
+            if node.node_function in requiered_node_functions:
+                return True
+        return False
+
+    if not reducable_node_function():
+        return statement, []
+
     # TODO: Optimize: Set equivalence
     # Special rule: not P = P xor T
     def apply_negation_unfolding(smt: Statement):
@@ -161,6 +172,18 @@ def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[
 
 
 def reducde_statement_modulo_directed_axioms_return_replacement_list(statement: Statement, system: List[Tuple[Statement, Statement]], allow_boolean_replacement: bool = True) -> Tuple[Statement, List[Tuple[Statement, Statement]]]:
+    # Only run if there are reducable node_function (e.g. &, xor)
+    requiered_node_functions = {node.node_function for s, _ in system for node in s.get_nodes()}
+
+    def reducable_node_function():
+        for node in statement.get_nodes():
+            if node.node_function in requiered_node_functions:
+                return True
+        return False
+
+    if not reducable_node_function():
+        return statement, []
+
     # Special rule: not P = P xor T
     replacement_list = []
     for leave_node in statement.get_leave_nodes():

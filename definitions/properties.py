@@ -1,10 +1,10 @@
 from abc import ABC, abstractmethod
 from functools import cached_property
-from typing import Tuple, Union
+from typing import Tuple, Union, Dict
 
 from ExpressionTree import Node
 from MObject import Object, Function, Quantor, Set
-from Statement import Statement, LogicalOperation
+from Statement import Statement, LogicalOperation, Property
 
 
 class DefinitionGenerator(ABC):
@@ -23,13 +23,22 @@ class DefinitionGenerator(ABC):
 
     @abstractmethod
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ Returns the definition for a given arguments """
         pass
+
+    @cached_property
+    def generator_definition(self):
+        try:
+            return NODE_DEFINITIONS[self.generate]
+        except KeyError:
+            obj = self.generate
+            return NODE_DEFINITIONS[obj]
 
     @abstractmethod
     def __str__(self):
         pass
+
 
 
 class OperationDefinitionGenerator(DefinitionGenerator):
@@ -43,14 +52,15 @@ class OperationDefinitionGenerator(DefinitionGenerator):
 class FunctionDefinitionGenerator(OperationDefinitionGenerator):
     """ Is used when defining a concrete function, such as the identity function """
     @abstractmethod
-    def __call__(self, x) -> Union[Tuple[Statement, Statement], Tuple[Statement, None]]:
+    def __call__(self, x) -> Statement:
         pass
 
     @cached_property
-    def generate(self) -> Tuple[Object, Statement]:
+    def generate(self) -> Node:
         """ returns the operation and operation(x)=it's definition """
         x = Set(binding_quantity=(self.operation.domain, ), quantor=Quantor.FORALL)
-        return self.operation, Statement(LogicalOperation.EQUAL, Statement(Node(self.operation)(x)), self(x))
+        NODE_DEFINITIONS[Node(self.operation)] = Statement(LogicalOperation.EQUAL, Statement(Node(self.operation)(x)), self(x))
+        return Node(self.operation)
 
 
 # Helper for comparisions
@@ -65,7 +75,6 @@ def instance_of_type(obj, t: type) -> bool:
 
 def instance_check_and_exception_raise(obj, t: type):
     if not instance_of_type(obj, t):
-        breakpoint()
         raise Exception(f"{obj} is not an instance of {t}")
 
 def to_statement(obj):
@@ -115,4 +124,18 @@ def get_codomain(function):
     if isinstance(function, Function):
         return function.codomain
     raise Exception(f"Can't get codomain of {function}")
+
+def build_and_combined_statement(*conditions: Union[Statement, Property]):
+    if len(conditions) < 2:
+        raise Exception(f"Can't create with less than two conditions")
+    res = conditions[0]
+    for c in conditions[1:]:
+        if isinstance(c, Property):
+            c = Statement(c)
+        res = Statement(LogicalOperation.AND, res, c)
+    return res
+
+
+# When generating and object, it must also put its definition into this set
+NODE_DEFINITIONS: Dict[Node, Statement] = {}
 

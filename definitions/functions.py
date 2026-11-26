@@ -6,7 +6,9 @@ from Statement import Statement, LogicalOperation, MetaObject, Bool, create_shad
 from MObject import Set, Quantor, Function
 from ExpressionTree import Node
 from definitions.properties import *
-from definitions.setTheory import ConditionedSet, PreimageSet, SingleElementSet
+from definitions.setTheory import ConditionedSet, PreimageSet, SingleElementSet, NotEmptySet
+
+_OPERATION_DEFINITIONS: Dict[Tuple[type, Tuple[Set, ...]], Function] = {}
 
 
 class Graph(DefinitionGenerator):
@@ -21,7 +23,7 @@ class Graph(DefinitionGenerator):
     def generate(self):
         """ {(x, f(x)) | x in f.domain} """
         domain = self.function.node_function.node_object.domain
-
+        # TODO
 
 class Identity(FunctionDefinitionGenerator):
     def __init__(self, input_set):
@@ -33,13 +35,18 @@ class Identity(FunctionDefinitionGenerator):
 
     @cached_property
     def operation(self) -> Function:
-        return Function(binding_quantity=(unpack(self.input_set), unpack(self.input_set)), association='id')
+        try:
+            return _OPERATION_DEFINITIONS[(Identity, (unpack(self.input_set), ))]
+        except KeyError:
+            res = Function(binding_quantity=(unpack(self.input_set), unpack(self.input_set)), association='id')
+            _OPERATION_DEFINITIONS[(Identity, (unpack(self.input_set), ))] = res
+            return res
 
-    def __call__(self, x) -> Tuple[Statement, Statement]:
+    def __call__(self, x) -> Statement:
         instance_check_and_exception_raise(x, Set)
         if not (unpack(x).subset_of(unpack(self.input_set)) and unpack(x).nested_depth != 0):
             raise Exception(f"Argument {x} must be an element of {self.input_set}")
-        return Statement(Node(self.operation)(unpack(x))), to_statement(x)
+        return to_statement(x)
 
 
 class RestrictedFunction(FunctionDefinitionGenerator):
@@ -57,7 +64,13 @@ class RestrictedFunction(FunctionDefinitionGenerator):
 
     @cached_property
     def operation(self) -> Function:
-        return Function(binding_quantity=(unpack(self.restriction_set), unpack(self.function).codomain))
+        binding = (unpack(self.restriction_set), unpack(self.function).codomain)
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), binding)]
+        except KeyError:
+            res = Function(binding_quantity=binding)
+            _OPERATION_DEFINITIONS[(type(self), binding)] = res
+            return
 
     def __call__(self, x) -> Tuple[Statement, None]:
         instance_check_and_exception_raise(x, Set)
@@ -137,11 +150,11 @@ class LeftInverse(Property):
 
     def definition(self) -> Statement:
         """ left_inverse(function) = id_x """
-        id_x = Identity(unpack(self.function).domain)
+        id_x = Identity(get_domain(self.function))
         lhs = Statement(Node(unpack(self.left_inverse))(unpack(self.function)))
         return Statement(LogicalOperation.AND,
                          Statement(LogicalOperation.EQUAL, lhs, to_statement(id_x.operation)),
-                         id_x.generate[1])
+                         Statement(id_x.generate))
 
 
 class RightInverse(Property):
@@ -169,7 +182,7 @@ class RightInverse(Property):
         lhs = Statement(Node(unpack(self.function))(unpack(self.right_inverse)))
         return Statement(LogicalOperation.AND,
                          Statement(LogicalOperation.EQUAL, lhs, to_statement(id_y.operation)),
-                         id_y.generate[1])
+                         Statement(id_y.generate))
 
 
 class InverseFunction(Property):
@@ -212,11 +225,10 @@ class Faser(DefinitionGenerator):
         return f"Fazer({self.function}, {self.element})"
 
     @cached_property
-    def generate(self) -> Tuple[Object, Statement]:
+    def generate(self) -> Node:
         """ Preimage of f for {element} """
-        element_set, condition1 = SingleElementSet(self.element)
-        preimage, condition2 = PreimageSet(element_set, self.function)
-        return preimage, Statement(LogicalOperation.AND, condition1, condition2)
+        element_set = SingleElementSet(self.element).generate
+        return PreimageSet(element_set, self.function).generate
 
 
 class Fixpoint(Property):
@@ -286,11 +298,11 @@ class DomainRelation(DefinitionGenerator):
         return f"dom({self.relation_set})"
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ dom(R) = {x in X | exists y in Y: xRy} """
         binding = unpack(self.relation_set).binding_quantity
         y = Set(binding_quantity=(binding[1], ), nested_depth=0, quantor=Quantor.EXISTS)
-        return ConditionedSet(binding[0], RelateUnderRelation(self.relation_set, x, y)).generate
+        return ConditionedSet(binding[0], RelateUnderRelation(self.relation_set, Set(binding_quantity=(binding[0], ), quantor=Quantor.FORALL, nested_depth=0, association='#0'), y)).generate
 
 
 class CodomainRelation(DefinitionGenerator):
@@ -304,11 +316,11 @@ class CodomainRelation(DefinitionGenerator):
         return f"ran({self.relation_set})"
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ ran(R) = {y in Y | exists x in X: xRy} """
         binding = unpack(self.relation_set).binding_quantity
         x = Set(binding_quantity=(binding[0], ), nested_depth=0, quantor=Quantor.EXISTS)
-        return ConditionedSet(binding[1], RelateUnderRelation(self.relation_set, x, y)).generate
+        return ConditionedSet(binding[1], RelateUnderRelation(self.relation_set, x, Set(binding_quantity=(binding[0], ), quantor=Quantor.FORALL, nested_depth=0, association='#0'))).generate
 
 
 class DiagonalRelation(DefinitionGenerator):
@@ -320,12 +332,15 @@ class DiagonalRelation(DefinitionGenerator):
         return f"\Delta_{self.input_set}"
 
     @cached_property
-    def generate(self) -> Tuple[Object, Statement]:
+    def generate(self) -> Node:
         """ \Delta_X = {(x, x) | x in X} """
         X = unpack(self.input_set)
         diagonal_relation = Set(binding_quantity=(X, X))
         # y in \Delta_x <=> y[0] = y[1]
-        return diagonal_relation, Statement(LogicalOperation.DOUBLEARROW, Statement(Relation.ELEMENTOF, y, to_statement(diagonal_relation)), Statement(Relation.EQUAL, y[0], y[1]))
+        y = Set(binding_quantity=(unpack(self.input_set), unpack(self.input_set)), quantor=Quantor.FORALL, nested_depth=0)
+        NODE_DEFINITIONS[Node(diagonal_relation)] = Statement(LogicalOperation.DOUBLEARROW, Statement(Relation.ELEMENTOF, to_statement(y), to_statement(diagonal_relation)),
+                  Statement(Relation.EQUAL, y[0], y[1]))
+        return Node(diagonal_relation)
 
 
 class InverseRelation(DefinitionGenerator):
@@ -339,14 +354,14 @@ class InverseRelation(DefinitionGenerator):
         return f"{self.relation_set}^-1"
 
     @cached_property
-    def generate(self) -> Tuple[Object, Statement]:
+    def generate(self) -> Node:
         """ R^-1 = {y in Y, x in X | xRy}"""
         unpacked: Set = unpack(self.relation_set)
         binding_set = replace(unpacked, binding_quantity=(unpacked.binding_quantity[1], unpacked.binding_quantity[0]))
+        z = Set(binding_quantity=(unpacked.binding_quantity[0], unpacked.binding_quantity[1]), quantor=Quantor.FORALL, nested_depth=0)
         return ConditionedSet(binding_set, RelateUnderRelation(self.relation_set, z[0], z[1])).generate
 
 
-# TODO: Continue (Komposition, Reflexion, Irreflexive, Symmetric, Antisymmetric, Asymmetric, transitiv)
 class ComposedRelation(DefinitionGenerator):
     def __init__(self, relation_set1, relation_set2):
         instance_check_and_exception_raise(relation_set1, Set)
@@ -354,28 +369,377 @@ class ComposedRelation(DefinitionGenerator):
         if len(unpack(relation_set1).binding_quantity) != 2:
             raise Exception("Relation set is not a binary relation")
 
-        self.X = unpack(relation_set1).binding_quantity[0]
-        self.Y = unpack(relation_set1).binding_quantity[1]
+        self.X = to_statement(unpack(relation_set1).binding_quantity[0])
+        self.Y = to_statement(unpack(relation_set1).binding_quantity[1])
 
         instance_check_and_exception_raise(relation_set2, Set)
         self.relation_set2 = to_statement(relation_set2)
         if len(unpack(relation_set2).binding_quantity) != 2:
             raise Exception("Relation set is not a binary relation")
 
-        if self.Y != unpack(relation_set2).binding_quantity[0]:
+        if unpack(self.Y) != unpack(relation_set2).binding_quantity[0]:
             raise Exception("Composed relations domain and comdomain don't match up")
-        self.Z = unpack(relation_set2).binding_quantity[1]
+        self.Z = to_statement(unpack(relation_set2).binding_quantity[1])
 
     def __str__(self):
         return f'CompositionRelation({self.relation_set1}, {self.relation_set2})'
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ S \circ R = {(x, z) in X x Z | exsits y in Y: xRy and ySz} for R subsetq (X, Y), S subsetq (Y, Z) """
+        xz = Set(binding_quantity=(unpack(self.X), unpack(self.Z)), quantor=Quantor.FORALL, association='#0', nested_depth=0)
+        y = Set(binding_quantity=(unpack(self.Y)), quantor=Quantor.EXISTS, nested_depth=0)
+        condition = Statement(LogicalOperation.AND, Statement(RelateUnderRelation(self.relation_set1, xz[0], y)), Statement(RelateUnderRelation(self.relation_set2, y, xz[1])))
+        return ConditionedSet(Set(binding_quantity=(unpack(self.X), unpack(self.Z))), condition).generate
+
+
+class _RelationProperty(Property):
+    def __init__(self, relation_set):
+        instance_check_and_exception_raise(relation_set, Set)
+        self.relation_set = to_statement(relation_set)
+        if len(unpack(relation_set).binding_quantity) != 2:
+            raise Exception("Relation set is not a binary relation")
+
+        self.X = to_statement(unpack(relation_set).binding_quantity[0])
+        self.Y = to_statement(unpack(relation_set).binding_quantity[1])
+
+        if self.X != self.Y:
+            raise Exception(f"Domain must be the same as codomain of relation")
+
+    @abstractmethod
+    def __str__(self):
         pass
 
-class EquivalenceRelation(Property):
-    def __init__(self):
+    @abstractmethod
+    def definition(self) -> Statement:
+        pass
 
 
+class ReflexiveRelation(_RelationProperty):
+    def __str__(self):
+        return f'ReflexiveRelation({self.relation_set})'
 
+    def definition(self) -> Statement:
+        """ for all x in X: xRx """
+        x = Set(binding_quantity=(unpack(self.X), ), quantor=Quantor.FORALL, nested_depth=0)
+        return Statement(RelateUnderRelation(self.relation_set, x, x))
+
+
+class IrreflexiveRelation(_RelationProperty):
+    def __str__(self):
+        return f'IrreflexiveRelation({self.relation_set})'
+
+    def definition(self) -> Statement:
+        """ for all x in X: xRx """
+        x = Set(binding_quantity=(unpack(self.X), ), quantor=Quantor.FORALL, nested_depth=0)
+        return RelateUnderRelation(self.relation_set, x, x).definition().negation
+
+
+class SymmetricRelation(_RelationProperty):
+    def __str__(self):
+        return f"SymmetricRelation({self.relation_set})"
+
+    def definition(self) -> Statement:
+        """ for all x, y in X : xRy => yRx """
+        # TODO: Program might confuse x and y as the same object
+        x = Set(binding_quantity=(unpack(self.X), ), quantor=Quantor.FORALL, nested_depth=0)
+        y = Set(binding_quantity=(unpack(self.X), ), quantor=Quantor.FORALL, nested_depth=0)
+        return Statement(LogicalOperation.IMPLIES, Statement(RelateUnderRelation(self.relation_set, x, y)), Statement(RelateUnderRelation(self.relation_set, y, x)))
+
+
+class AntisymmeticRelation(_RelationProperty):
+    def __str__(self):
+        return f"AntisymmetricRelation({self.relation_set})"
+
+    def definition(self) -> Statement:
+        """ for all x, y in X : xRy and yRx => x = y """
+        x = Set(binding_quantity=(unpack(self.X), ), quantor=Quantor.FORALL, nested_depth=0)
+        y = Set(binding_quantity=(unpack(self.X), ), quantor=Quantor.FORALL, nested_depth=0)
+        lhs = Statement(LogicalOperation.AND, Statement(RelateUnderRelation(self.relation_set, x, y)), Statement(RelateUnderRelation(self.relation_set, y, x)))
+        rhs = Statement(Relation.EQUAL, to_statement(x), to_statement(y))
+        return Statement(LogicalOperation.IMPLIES, lhs, rhs)
+
+
+class AsymmetricRelation(_RelationProperty):
+    def __str__(self):
+        return f"AsymmetricRelation({self.relation_set})"
+
+    def definition(self) -> Statement:
+        """ for all x, y in X : xRy => not yRx """
+        x = Set(binding_quantity=(unpack(self.X),), quantor=Quantor.FORALL, nested_depth=0)
+        y = Set(binding_quantity=(unpack(self.X),), quantor=Quantor.FORALL, nested_depth=0)
+        return Statement(LogicalOperation.IMPLIES, Statement(RelateUnderRelation(self.relation_set, x, y)),
+                         RelateUnderRelation(self.relation_set, y, x).definition().negation)
+
+
+class TransitivRelation(_RelationProperty):
+    def __str__(self):
+        return f"SymmetricRelation({self.relation_set})"
+
+    def definition(self) -> Statement:
+        """ for all x, y, z in X : (xRy and yRz) => xRz """
+        x = Set(binding_quantity=(unpack(self.X),), quantor=Quantor.FORALL, nested_depth=0)
+        y = Set(binding_quantity=(unpack(self.X),), quantor=Quantor.FORALL, nested_depth=0)
+        z = Set(binding_quantity=(unpack(self.X),), quantor=Quantor.FORALL, nested_depth=0)
+        lhs = Statement(LogicalOperation.AND, Statement(RelateUnderRelation(self.relation_set, x, y)), Statement(RelateUnderRelation(self.relation_set, y, z)))
+        return Statement(LogicalOperation.IMPLIES, lhs, Statement(RelateUnderRelation(self.relation_set, x, z)))
+
+
+class EquivalenceRelation(_RelationProperty):
+    def __str__(self):
+        return f"EquivalenceRelation({self.relation_set})"
+
+    def definition(self) -> Statement:
+        """ Reflexiv, symmetric and transitiv """
+        return build_and_combined_statement(ReflexiveRelation(self.relation_set), SymmetricRelation(self.relation_set), TransitivRelation(self.relation_set))
+
+
+class EquivalenceClass(OperationDefinitionGenerator):
+    def __init__(self, relation, element):
+        """
+        relation: either a relation set or EquivalenceRelation object
+        element: an element x for that the equivalence class should be build
+        """
+        if not isinstance(relation, EquivalenceRelation):
+            self.relation = EquivalenceRelation(relation)
+        else:
+            self.relation = relation
+
+        instance_check_and_exception_raise(element, Set)
+        self.element = to_statement(element)
+
+        if not unpack(element).binding_quantity.subset_of(unpack(self.relation).binding_quantity[0]) or unpack(element).nested_depth != 0:
+            raise Exception(f"{element} is not an element of the domain of {self.relation}")
+
+    def __str__(self):
+        return f'[{self.element}]_{self.relation}'
+
+    @cached_property
+    def operation(self) -> Function:
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), unpack(self.relation))]
+        except KeyError:
+            res = Function(binding_quantity=(unpack(self.relation.X), ), association=f'[]_{self.relation}')
+            _OPERATION_DEFINITIONS[(type(self), unpack(self.relation))] = res
+            return res
+
+    @cached_property
+    def generate(self) -> Node:
+        """ [x]_R = {y in X | xRy} :or: y in [x]_R <=> xRy """
+        y = Set(binding_quantity=(unpack(self.relation.X), ), quantor=Quantor.FORALL, association='#0', nested_depth=0)
+        return ConditionedSet(unpack(self.relation.X), Statement(RelateUnderRelation(self.relation.relation_set, self.element, y))).generate
+
+
+class QuotientSet(DefinitionGenerator):
+    def __init__(self, relation):
+        """
+        relation: either equivalence set or EquivlanceRelation object
+        """
+        if not isinstance(relation, EquivalenceRelation):
+            self.relation = EquivalenceRelation(relation)
+        else:
+            self.relation = relation
+
+    def __str__(self):
+        # Skipped on writting X / R, to avoid confusion
+        return f'QuotinentSet({self.relation.X}, {self.relation})'
+
+    @cached_property
+    def generate(self) -> Node:
+        """ X / R = {[x]_R | x in X} :or: y in X / R <=> exists x s.t. y in [x]_R """
+        x = Set(binding_quantity=(unpack(self.relation.X), ), quantor=Quantor.EXISTS, nested_depth=0)
+        y = Set(binding_quantity=(unpack(self.relation.X), ), quantor=Quantor.FORALL, nested_depth=0, association='#0')
+        equiv_class_x = EquivalenceClass(self.relation, x).generate
+        return ConditionedSet(unpack(self.relation.X).powerSet, Statement(Relation.ELEMENTOF, to_statement(y), to_statement(equiv_class_x))).generate
+
+
+class Preorder(_RelationProperty):
+    def __str__(self):
+        return f'Preorder({self.relation_set})'
+
+    def definition(self) -> Statement:
+        """ reflexiv and transitiv """
+        return Statement(LogicalOperation.AND, Statement(ReflexiveRelation(self.relation_set)), Statement(TransitivRelation(self.relation_set)))
+
+
+class PartialOrder(_RelationProperty):
+    def __str__(self):
+        return f'PartialOrder({self.relation_set})'
+
+    def definition(self) -> Statement:
+        """ reflexive and antisymmetric and transitiv """
+        return build_and_combined_statement(ReflexiveRelation(self.relation_set), AntisymmeticRelation(self.relation_set), TransitivRelation(self.relation_set))
+
+
+class TotalOrder(_RelationProperty):
+    def __str__(self):
+        return f'TotalOrder({self.relation_set})'
+
+    def definition(self) -> Statement:
+        """ ParialOrder + xRy or yRx"""
+        x = Set(binding_quantity=(unpack(self.X), ), nested_depth=0, quantor=Quantor.FORALL)
+        y = Set(binding_quantity=(unpack(self.X), ), nested_depth=0, quantor=Quantor.FORALL)
+        strongly_connected = Statement(LogicalOperation.OR, Statement(RelateUnderRelation(self.relation_set, x, y)), Statement(RelateUnderRelation(self.relation_set, y, x)))
+        return build_and_combined_statement(ReflexiveRelation(self.relation_set), AntisymmeticRelation(self.relation_set), TransitivRelation(self.relation_set), strongly_connected)
+
+
+class StricParialOrder(_RelationProperty):
+    def __str__(self):
+        return f'StrictPartialOrder({self.relation_set})'
+
+    def definition(self) -> Statement:
+        """ irreflexive and transitive """
+        return Statement(LogicalOperation.AND, Statement(IrreflexiveRelation(self.relation_set)), Statement(TransitivRelation(self.relation_set)))
+
+
+class SmallestElement(Property):
+    def __init__(self, relation_set, input_set, element):
+        """
+        relation_set: either set or ParialOrder class
+        """
+        if not isinstance(relation_set, PartialOrder):
+            self.relation = PartialOrder(relation_set)
+        else:
+            self.relation = relation_set
+
+        instance_check_and_exception_raise(input_set, Set)
+        self.input_set = to_statement(input_set)
+
+        instance_check_and_exception_raise(element, Set)
+        self.element = to_statement(element)
+
+        if unpack(input_set).subset_of(unpack(self.relation.X)) or unpack(input_set).nested_depth != 1:
+            raise Exception(f'{input_set} is not a subset of the relations domain')
+
+        if unpack(element).subset_of(unpack(input_set)) or unpack(element).nested_depth != 0:
+            raise Exception(f'{element} is not an element of the input set')
+
+    def __str__(self):
+        return f'SmallestElement({self.element} of {self.input_set} over {self.relation})'
+
+    def definition(self) -> Statement:
+        """ forall x in X: elementRx """
+        return Statement(RelateUnderRelation(self.relation.relation_set, self.element, Set(binding_quantity=(unpack(self.relation.X), ), quantor=Quantor.FORALL, nested_depth=0)))
+
+
+class LargestElement(Property):
+    def __init__(self, relation_set, input_set, element):
+        """
+        relation_set: either set or ParialOrder class
+        """
+        if not isinstance(relation_set, PartialOrder):
+            self.relation = PartialOrder(relation_set)
+        else:
+            self.relation = relation_set
+
+        instance_check_and_exception_raise(input_set, Set)
+        self.input_set = to_statement(input_set)
+
+        instance_check_and_exception_raise(element, Set)
+        self.element = to_statement(element)
+
+        if unpack(input_set).subset_of(unpack(self.relation.X)) or unpack(input_set).nested_depth != 1:
+            raise Exception(f'{input_set} is not a subset of the relations domain')
+
+        if unpack(element).subset_of(unpack(input_set)) or unpack(element).nested_depth != 0:
+            raise Exception(f'{element} is not an element of the input set')
+
+    def __str__(self):
+        return f'LargestElement({self.element} of {self.input_set} over {self.relation})'
+
+    def definition(self) -> Statement:
+        """ forall x in X: xRelement """
+        return Statement(RelateUnderRelation(self.relation.relation_set, Set(binding_quantity=(unpack(self.relation.X),), quantor=Quantor.FORALL,
+                                                 nested_depth=0), self.element))
+
+
+    class MinimalElement(Property):
+        def __init__(self, relation_set, input_set, element):
+            """
+            relation_set: either set or ParialOrder class
+            """
+            if not isinstance(relation_set, PartialOrder):
+                self.relation = PartialOrder(relation_set)
+            else:
+                self.relation = relation_set
+
+            instance_check_and_exception_raise(input_set, Set)
+            self.input_set = to_statement(input_set)
+
+            instance_check_and_exception_raise(element, Set)
+            self.element = to_statement(element)
+
+            if unpack(input_set).subset_of(unpack(self.relation.X)) or unpack(input_set).nested_depth != 1:
+                raise Exception(f'{input_set} is not a subset of the relations domain')
+
+            if unpack(element).subset_of(unpack(input_set)) or unpack(element).nested_depth != 0:
+                raise Exception(f'{element} is not an element of the input set')
+
+        def __str__(self):
+            return f'MinimalElement({self.element} of {self.input_set} over {self.relation})'
+
+        def definition(self) -> Statement:
+            """ forall x in X: x != element => not xRelement """
+            x = Set(binding_quantity=(unpack(self.relation.X),), quantor=Quantor.FORALL, nested_depth=0)
+            return Statement(LogicalOperation.IMPLIES, Statement(Relation.NEQUAL, to_statement(x), self.element),
+                             RelateUnderRelation(self.relation.relation_set, x, self.element).definition().negation)
+
+
+class MaximalElement(Property):
+    def __init__(self, relation_set, input_set, element):
+        """
+        relation_set: either set or ParialOrder class
+        """
+        if not isinstance(relation_set, PartialOrder):
+            self.relation = PartialOrder(relation_set)
+        else:
+            self.relation = relation_set
+
+        instance_check_and_exception_raise(input_set, Set)
+        self.input_set = to_statement(input_set)
+
+        instance_check_and_exception_raise(element, Set)
+        self.element = to_statement(element)
+
+        if unpack(input_set).subset_of(unpack(self.relation.X)) or unpack(input_set).nested_depth != 1:
+            raise Exception(f'{input_set} is not a subset of the relations domain')
+
+        if unpack(element).subset_of(unpack(input_set)) or unpack(element).nested_depth != 0:
+            raise Exception(f'{element} is not an element of the input set')
+
+    def __str__(self):
+        return f'MinimalElement({self.element} of {self.input_set} over {self.relation})'
+
+    def definition(self) -> Statement:
+        """ forall x in X: x != element => not elementRx """
+        x = Set(binding_quantity=(unpack(self.relation.X),), quantor=Quantor.FORALL, nested_depth=0)
+        return Statement(LogicalOperation.IMPLIES, Statement(Relation.NEQUAL, to_statement(x), self.element),
+                         RelateUnderRelation(self.relation.relation_set, self.element, x).definition().negation)
+
+
+class Wellorder(Property):
+    def __init__(self, relation_set, input_set):
+        """
+        relation_set: either set or TotalOrder class
+        """
+        if not isinstance(relation_set, TotalOrder):
+            self.relation = TotalOrder(relation_set)
+        else:
+            self.relation = relation_set
+
+        instance_check_and_exception_raise(input_set, Set)
+        self.input_set = to_statement(input_set)
+
+        if unpack(input_set).subset_of(unpack(self.relation.X)) or unpack(input_set).nested_depth != 1:
+            raise Exception(f'{input_set} is not a subset of the relations domain')
+
+    def __str__(self):
+        return f'Wellorder({self.input_set} over {self.relation})'
+
+    def definition(self) -> Statement:
+        """ for all non-empty subset X => exists smallest element x """
+        subset_X = Set(binding_quantity=(unpack(self.relation.X), ), quantor=Quantor.FORALL)
+        x = Set(binding_quantity=(subset_X, ), quantor=Quantor.EXISTS, nested_depth=0)
+        return Statement(LogicalOperation.IMPLIES,
+                         Statement(NotEmptySet(subset_X)),
+                         Statement(SmallestElement(self.relation.relation_set, self.input_set, x)))

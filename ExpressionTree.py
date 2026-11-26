@@ -539,7 +539,7 @@ class Node:
 
                 if print_trace: print("True: All argument_chains and functions are equal")
                 return True
-            if print_trace: print("False: Different functions")
+            if print_trace: print(f"False: Different functions, {self.math_object.__repr__()} & {other.math_object.__repr__()}")
             return False
 
         # Special case: Obj_ids

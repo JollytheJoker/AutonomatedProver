@@ -60,7 +60,7 @@ class Object(ABC):
         # Only check for id's if any object was defined TODO: Is that really correct?
         if self.quantor == Quantor.DEFINE or other.quantor == Quantor.DEFINE:
             return self.binding_quantity == other.binding_quantity and self.quantor == other.quantor and self.obj_id == other.obj_id
-        return self.binding_quantity == other.binding_quantity and self.quantor == other.quantor
+        return self.binding_quantity == other.binding_quantity and self.quantor == other.quantor and self.obj_id == other.obj_id
 
 
 @dataclass(frozen=True, eq=False)

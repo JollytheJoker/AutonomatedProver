@@ -5,20 +5,11 @@ from Statement import Statement, LogicalOperation, Relation, Property
 from MObject import Set, Quantor, Function, Object
 from ExpressionTree import Node
 from definitions.properties import instance_check_and_exception_raise, to_statement, \
-    DefinitionGenerator, unpack, get_codomain, OperationDefinitionGenerator, get_domain
+    DefinitionGenerator, unpack, get_codomain, OperationDefinitionGenerator, get_domain, build_and_combined_statement, \
+    NODE_DEFINITIONS
 from definitions.setTheory import EmptySet, SetFamilyUnion, SetIntersection, SetCompliment, Subsetq, SetDifference, \
     SetEqual, PreimageSet
 
-
-def _build_and_combined_statement(*conditions: Union[Statement, Property]):
-    if len(conditions) < 2:
-        raise Exception(f"Can't create with less than two conditions")
-    res = conditions[0]
-    for c in conditions[1:]:
-        if isinstance(c, Property):
-            c = Statement(c)
-        res = Statement(LogicalOperation.AND, res, c)
-    return res
 
 
 class Topology(Property):
@@ -52,7 +43,7 @@ class Topology(Property):
 
     def definition(self) -> Statement:
         # empty, X in \tau
-        empty, cond1 = EmptySet().generate
+        empty = EmptySet().generate
         cond2 = Statement(Relation.ELEMENTOF, to_statement(empty), self.tau)
         cond3 = Statement(Relation.ELEMENTOF, self.X, self.tau)
 
@@ -65,10 +56,10 @@ class Topology(Property):
         # Intersection of sets n \tau in \tau
         A = Set(binding_quantity=(unpack(self.tau), ), quantor=Quantor.FORALL)
         B = Set(binding_quantity=(unpack(self.tau), ), quantor=Quantor.FORALL)
-        intersection, cond6 = SetIntersection(A, B).generate
+        intersection = SetIntersection(A, B).generate
         cond7 = Statement(Relation.ELEMENTOF, Statement(intersection), self.tau)
 
-        return _build_and_combined_statement(cond1, cond2, cond3, cond6, cond7) #cond4, cond5, cond6, cond7)
+        return build_and_combined_statement(cond2, cond3, cond7) #cond4, cond5, cond6, cond7)
 
 
 class Finer(Property):
@@ -139,8 +130,8 @@ class ClosedSet(SetPropertyInTopology):
         return f'ClosedSet({self.U} on {self.topology})'
 
     def definition(self) -> Statement:
-        compliment_set, condition = SetCompliment(self.U, self.topology.X).generate
-        return Statement(LogicalOperation.AND, Statement(Relation.ELEMENTOF, Statement(compliment_set), self.topology.tau), condition)
+        compliment_set = SetCompliment(self.U, self.topology.X).generate
+        return Statement(Relation.ELEMENTOF, Statement(compliment_set), self.topology.tau)
 
 
 class PointSetProperty(Property):
@@ -275,9 +266,10 @@ class Interior(SetDefinitionInTopology):
         return f'Interior({self.U} on {self.topology})'
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         int_U = Set(binding_quantity=(unpack(self.U), ))
-        return Node(int_U), Statement(Subsetq(Set(binding_quantity=(unpack(self.U), ), quantor=Quantor.FORALL), to_statement(int_U)))
+        NODE_DEFINITIONS[Node(int_U)] = Statement(Subsetq(Set(binding_quantity=(unpack(self.U), ), quantor=Quantor.FORALL), to_statement(int_U)))
+        return Node(int_U)
 
 
 class Closure(SetDefinitionInTopology):
@@ -287,14 +279,16 @@ class Closure(SetDefinitionInTopology):
         return f'Closure({self.U} on {self.topology})'
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         closure_U = Set(binding_quantity=(unpack(self.topology.X), ))
         set_V = Set(binding_quantity=(unpack(self.topology.X), ), quantor=Quantor.FORALL)
         cond1 = Subsetq(self.U, closure_U)
         cond2 = ClosedSet(closure_U, self.topology)
         cond3 = Subsetq(self.U, set_V)
         cond4 = ClosedSet(set_V, self.topology)
-        return Node(closure_U), _build_and_combined_statement(cond1, cond2, cond3, cond4, Subsetq(closure_U, set_V))
+
+        NODE_DEFINITIONS[Node(closure_U)] = build_and_combined_statement(cond1, cond2, cond3, cond4, Subsetq(closure_U, set_V))
+        return Node(closure_U)
 
 
 class Boundary(SetDefinitionInTopology):
@@ -303,11 +297,11 @@ class Boundary(SetDefinitionInTopology):
         return f'Boundary({self.U} on {self.topology})'
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
-        closure_U, cond1 = Closure(self.U, self.topology).generate
-        interior_U, cond2 = Interior(self.U, self.topology).generate
-        boundary_U, cond3 = SetDifference(closure_U, interior_U).generate
-        return boundary_U, _build_and_combined_statement(cond1, cond2, cond3)
+    def generate(self) -> Node:
+        closure_U = Closure(self.U, self.topology).generate
+        interior_U = Interior(self.U, self.topology).generate
+        boundary_U = SetDifference(closure_U, interior_U).generate
+        return boundary_U
 
 
 class Dense(SetPropertyInTopology):
@@ -328,7 +322,7 @@ class NowhereDnese(SetPropertyInTopology):
     def definition(self) -> Statement:
         interior_U, condition = Interior(self.U, self.topology)
         # TODO: Add empty set condition here
-        return Statement(LogicalOperation.AND, Statement(SetEqual(interior_U, EmptySet().generate[0])), condition)
+        return Statement(LogicalOperation.AND, Statement(SetEqual(interior_U, EmptySet().generate)), condition)
 
 
 class Continous(Property):
@@ -354,8 +348,8 @@ class Continous(Property):
     def definition(self) -> Statement:
         """ The preimage of every open subset U of Y is open in X for f:X->Y """
         set_U = Set(binding_quantity=(unpack(self.top2.X), ), quantor=Quantor.FORALL)
-        preimage, condition = PreimageSet(set_U, self.function).generate
-        return Statement(LogicalOperation.AND, Statement(LogicalOperation.IMPLIES, Statement(OpenSet(set_U, self.top2)), Statement(OpenSet(preimage, self.top1))), condition)
+        preimage = PreimageSet(set_U, self.function).generate
+        return Statement(LogicalOperation.IMPLIES, Statement(OpenSet(set_U, self.top2)), Statement(OpenSet(preimage, self.top1)))
 
 
 ''' Exmaples '''
