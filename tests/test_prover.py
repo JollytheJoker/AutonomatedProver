@@ -74,16 +74,18 @@ def test_prove_on_continuity():
     g = Function(binding_quantity=(Y, Z), association='g')
     gf = Node(g).insert_argument(f)
 
-    # Preimage proves
+    # Preimage proof
     Vy = Set(binding_quantity=(Y,), quantor=Quantor.FORALL, association='Vy')
     Vz1 = Set(binding_quantity=(Z,), quantor=Quantor.FORALL, association='Vz1')
     Vz2 = Set(binding_quantity=(Z,), quantor=Quantor.FORALL, association='Vz2')
-    c1 = PreimageSet(Vy, f).generate[1]
-    c2 = PreimageSet(Vz1, g).generate[1]
-    goal = PreimageSet(Vz2, gf).generate[1]
+    c1 = PreimageSet(Vy, f)
+    c2 = PreimageSet(Vz1, g)
+    goal = PreimageSet(Vz2, gf)
 
-    stage1 = next(goal.simplify(c2.child_right, c2.child_left))
-    stage2 = next(stage1.simplify(c1.child_right, c1.child_left))
+    stage1 = next(
+        goal.generator_definition.simplify(c2.generator_definition.child_right, c2.generator_definition.child_left))
+    stage2 = next(stage1.simplify(c1.generator_definition.child_right, c1.generator_definition.child_left))
+
     A = stage2.child_left.child_right
     B = stage2.child_right.child_right
     under_application = next(stage2.simplify(SetEqual(A, B).definition(), Statement(Relation.EQUAL, A, B)))
@@ -95,9 +97,20 @@ def test_prove_on_continuity():
 
     trans = transitiv(LogicalOperation.IMPLIES)
 
-    prover = Prover(statements=(cf.child_left, cg.child_left, under_application, trans), initial_state=cgf.child_left,
-                    axioms=logical_axioms)
+    '''res = list(trans.simplify(cgf.child_left, Statement(Bool.AMBIGUOUS), allow_non_injective_mappings=False, allow_bool_val_replacement=1, allow_self_node_size_increase=True))[2].child_left
+    print('transitivity: ', res)
 
+    res = next(res.simplify(cg.child_left, Statement(Bool.TRUE), allow_non_injective_mappings=False, allow_bool_val_replacement=1, allow_self_node_size_increase=True)).child_right
+
+    # Simplify with under_application
+    print('cg: ', res)
+    res = next(res.simplify(under_application.child_left, under_application.child_right))
+    print(res)
+
+    print(next(res.simplify(cf.child_left, Statement(Bool.TRUE), allow_non_injective_mappings=False, allow_bool_val_replacement=1, allow_self_node_size_increase=True)))
+    '''
+
+    prover = Prover(statements=(cf, cg, under_application, trans), initial_state=cgf, axioms=logical_axioms)
     assert prover.prove() != (None, )
 
 

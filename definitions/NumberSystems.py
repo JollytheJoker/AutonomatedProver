@@ -1,13 +1,12 @@
 from functools import cached_property
-from typing import Tuple, overload
+from typing import Tuple, overload, Dict
 from Statement import Statement, LogicalOperation, Relation
 from MObject import Set, Quantor, Function, Object
 from ExpressionTree import Node
-from benchmark_proofs.setTheory import empty_set
 from definitions.functions import QuotientSet
 from definitions.properties import Property, instance_check_and_exception_raise, to_statement, \
     DefinitionGenerator, unpack, get_codomain, OperationDefinitionGenerator, FunctionDefinitionGenerator, \
-    NODE_DEFINITIONS
+    NODE_DEFINITIONS, reduce
 from definitions.setTheory import SingleElementSet, Subsetq, EmptySet, NotEmptySet, SetUnion, ConditionedSet
 
 
@@ -37,10 +36,14 @@ class NaturalNumbers(DefinitionGenerator):
     @cached_property
     def generate(self) -> Node:
         """ Inductive(N) and Inductive(J) => N subsetq J """
-        natural_numbers = Set(association='ℕ')
-        J = Set()
-        NODE_DEFINITIONS[Node(natural_numbers)] = Statement(LogicalOperation.AND, Statement(InductiveSet(natural_numbers)), Statement(LogicalOperation.IMPLIES, Statement(InductiveSet(J)), Statement(Subsetq(natural_numbers, J))))
-        return Node(natural_numbers)
+        try:
+            return _GENERATOR_OBJECTS[(type(self), ())]
+        except KeyError:
+            natural_numbers = Set(association='ℕ')
+            J = Set()
+            NODE_DEFINITIONS[Node(natural_numbers)] = Statement(LogicalOperation.AND, Statement(InductiveSet(natural_numbers)), Statement(LogicalOperation.IMPLIES, Statement(InductiveSet(J)), Statement(Subsetq(natural_numbers, J))))
+            _GENERATOR_OBJECTS[(type(self), ())] = Node(natural_numbers)
+            return Node(natural_numbers)
 
 class Zero(DefinitionGenerator):
     """ 0:=emtpy_set """
@@ -59,31 +62,38 @@ class Zero(DefinitionGenerator):
 
 
 def _in_natural_numbers(k):
-    if not unpack(k).variable or unpack(k).subset_of(unpack(NaturalNumbers.generate)):
+    if not unpack(k).variable or not unpack(k).subset_of(unpack(NaturalNumbers().generate)):
         raise Exception(f"{k} is not a positive integer")
 
 
-class SuccessorFunction(FunctionDefinitionGenerator):
-    def __init__(self):
-        pass
+class SuccessorFunction(OperationDefinitionGenerator):
+    def __init__(self, number):
+        instance_check_and_exception_raise(number, Set)
+        self.number = to_statement(number)
+
+        _in_natural_numbers(unpack(number))
 
     def __str__(self):
         return f'Successor'
 
     @cached_property
-    def operation(self):
-        nat = unpack(NaturalNumbers.generate)
-        return Function(binding_quantity=(nat, nat), association='Suc')
+    def operation(self) -> Function:
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), ())]
+        except KeyError:
+            S = Function(binding_quantity=(unpack(NaturalNumbers().generate), unpack(NaturalNumbers().generate)), association='Succesor')
+            _OPERATION_DEFINITIONS[(type(self), ())] = S
+            return S
 
-    @classmethod
-    def __call__(cls, _number) -> Statement:
-        instance_check_and_exception_raise(_number, Set)
-        number: Set = unpack(_number)
+    @cached_property
+    def generate(self) -> Node:
+        return Node(self.operation).insert_argument(reduce(self.number))
 
-        _in_natural_numbers(number)
-
-        succ_set = SingleElementSet(number).generate
-        succ = SetUnion(number, succ_set).generate
+    @cached_property
+    def generator_definition(self) -> Statement:
+        """ S(n) = n U {n} """
+        succ_set = SingleElementSet(self.number).generate
+        succ = SetUnion(self.number, succ_set).generate
 
         return Statement(succ)
 
@@ -162,7 +172,7 @@ class Integers(DefinitionGenerator):
         return QuotientSet(equiv_relation).generate
 
 
-class Multiply(FunctionDefinitionGenerator):
+class MultiplyNat(FunctionDefinitionGenerator):
     def __init__(self):
         pass
 
@@ -193,7 +203,70 @@ class Rationals(DefinitionGenerator):
     """ We similarly define the rationals over the quotient of (a, b) ~ (c, d) <=> ad = bc """
 
 
+class Reals(DefinitionGenerator):
+    def __init__(self):
+        pass
+
+    def __str__(self):
+        return 'ℝ'
+
+    @cached_property
+    def generate(self) -> Node:
+        # TODO: Implement this defintionwise
+        try:
+            return _GENERATOR_OBJECTS[(type(self), ())]
+        except KeyError:
+            r = Node(Set(association='ℝ'))
+            _GENERATOR_OBJECTS[(type(self), ())] = r
+            return r
 
 
+class Add(OperationDefinitionGenerator):
+    def __init__(self):
+        pass
+
+    def __str__(self):
+        return '+'
+
+    @cached_property
+    def operation(self) -> Function:
+        pass
+
+    @cached_property
+    def generate(self) -> Node:
+        pass
 
 
+class Multiply(OperationDefinitionGenerator):
+    def __init__(self, a, b):
+        instance_check_and_exception_raise(a, Set)
+        self.a = to_statement(a)
+
+        instance_check_and_exception_raise(b, Set)
+        self.b = to_statement(b)
+
+        if not unpack(a).subset_of(unpack(Reals().generate)):
+            raise Exception(f'{a} is not in reals')
+
+        if not unpack(b).subset_of(unpack(Reals().generate)):
+            raise Exception(f'{b} is not in reals')
+
+    def __str__(self):
+        return '⋅'
+
+    @cached_property
+    def operation(self) -> Function:
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), ())]
+        except KeyError:
+            m = Function(binding_quantity=(Set(binding_quantity=(unpack(Reals().generate), unpack(Reals().generate))), unpack(Reals().generate)), association='⋅')
+            _OPERATION_DEFINITIONS[(type(self), ())] = m
+            return m
+
+    @cached_property
+    def generate(self) -> Node:
+        return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
+
+
+_OPERATION_DEFINITIONS: Dict[Tuple[type, Tuple[Set, ...]], Function] = {}
+_GENERATOR_OBJECTS: Dict[Tuple[type, Tuple[Set, ...]], Node] = {}

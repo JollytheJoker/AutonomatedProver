@@ -6,7 +6,7 @@ from definitions.setTheory import *
 A = Set(quantor=Quantor.FORALL)
 B = Set(quantor=Quantor.FORALL)
 C = Set(quantor=Quantor.FORALL)
-empty_set, empty_set_condition = EmptySet()
+empty_set = EmptySet()
 
 statements = []
 

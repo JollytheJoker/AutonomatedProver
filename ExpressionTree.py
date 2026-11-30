@@ -107,8 +107,6 @@ class Edge:
         """ Is the edge's cycle length not regarding its own weight, thus the amount of steps to traverse the cycle once """
         return self._cyclical_information[1]
 
-
-
 @dataclass(frozen=True, eq=False)
 class ArgumentSlot:
     """
@@ -184,9 +182,6 @@ class ArgumentSlot:
     def id_less_eq(self, other: ArgumentSlot):
         """ Strict equality check of every edge in argument sequence but without regarding objects id """
         return self.compare(other, id_less_eq)
-
-    def __hash__(self) -> int:
-        return hash((id(self.parent_node), hash(self.desired_output), hash(tuple(id(edge) for edge in self.edge_sequence))))
 
     def __post_init__(self):
         """ Checks if edges are valid and if all edge sequence node-objects' output is desired object """
@@ -401,7 +396,7 @@ class Node:
                     arg_binding = arg
                 if arg_binding != binding and not arg_binding.subset_of(binding):
                     breakpoint()
-                    raise Exception(f"{self.math_object} must be given object of type {binding} at position {i}, but was given {arg}, {_arg}")
+                    raise Exception(f"{self.math_object} must be given object of type {binding} at position {i}, but was given {arg.__repr__()}, [{_arg}]")
 
                 if isinstance(_arg, Set):
                     arg_slot = ArgumentSlot(edge_sequence=(Edge(to_node=Node(arg), weight=1, parent_node=self), ), parent_node=self, desired_output=binding, desired_output_type=Set)
@@ -467,8 +462,56 @@ class Node:
 
         return f'{str(self.math_object)}'
 
-    def __hash__(self):
-        return hash(tuple([hash(self.math_object)] + [hash(arg_slot) for arg_slot in self.argument_slots]))
+    def __hash__(self) -> int:
+        """
+        We want
+        1. No reccursion errors
+        2. If A == B => hash(A) == hash(B)
+        The idea is to generate a finite sequence that incoperates the entire graph structure,
+        so there would be a bijective mapping between this node as a graph and its here generated sequence.
+        We thereby itteratively build a sequence using only inserting interal values, progressing through the graph.
+        If we meet an already met node, we simply add its internal values and don't update.
+        The use of decorators (e.g. "NODE") will allow to keep structural uniformity.
+        We give new nodes an index or local reference id, to prevent collisions, when having the same internal content.
+        Note: Since order matters in the graphs, there's no need for canonilization """
+        sequence: List[str | Object | int | type] = ["NEW NODE", self.math_object, 0]
+        processing_queue = deque([self])
+        visited_ids = {id(self): 0}
+        node_counter = 1
+
+        while processing_queue:
+            node = processing_queue.popleft()
+            # Add information of node and it's number in sequence
+            sequence.append("NODE")
+            sequence.append(visited_ids[id(node)])
+
+            # Traverse graph
+            for argument_slot in node.argument_slots:
+                # Argument slot signature
+                sequence.append("SLOT")
+                sequence.append(argument_slot.desired_output)
+                sequence.append(argument_slot.desired_output_type)
+
+                for edge in argument_slot.edge_sequence:
+                    # Edge signature
+                    sequence.append("EDGE")
+                    sequence.append(edge.weight)
+
+                    new_node = edge.to_node
+                    # Only process if wasn't visited already
+                    if id(new_node) not in visited_ids.keys():
+                        sequence.append("NEW NODE")
+                        processing_queue.append(new_node)
+                        # Since we have a new node we must give the information of its internal content
+                        sequence.append(new_node.math_object)
+                        # Give, according numerical value to node in sequence
+                        visited_ids[id(new_node)] = node_counter
+                        node_counter += 1
+                    sequence.append("NODE")
+                    sequence.append(visited_ids[id(new_node)])
+
+        # Having generated a unique sequence incoperating the entire graph strucutre, we can now return the hash value
+        return hash(tuple(sequence))
 
     def compare(self, other: Node, comparison_function: Callable) -> bool:
         """ General comparison function for given comparator (such as == or id_less_eq) """

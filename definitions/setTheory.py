@@ -54,7 +54,7 @@ class SingleElementSet(DefinitionGenerator):
     """ A set only contataing one given element """
     def __init__(self, element):
         instance_check_and_exception_raise(element, Set)
-        self.element = element
+        self.element = to_statement(element)
 
     def __str__(self):
         return "{" + str(self.element) + "}"
@@ -163,7 +163,10 @@ class SetOperation(OperationDefinitionGenerator):
     @cached_property
     def generate(self) -> Node:
         """ Returns the set operation(A, B) and the according defining condition """
-        application = Node(self.operation).insert_argument(unpack(self.set_a), unpack(self.set_b))
+        try:
+            application = Node(self.operation).insert_argument(unpack(self.set_a), unpack(self.set_b))
+        except Exception:
+            breakpoint()
 
         # Write condition into application
         _ = ConditionedSet(unpack(self.set_a).super_set, self._condition, application).generate

@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 import warnings
 from abc import abstractmethod, ABC
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import cached_property
 from typing import Tuple, Union, Dict
@@ -90,10 +90,26 @@ class Set(Object):
     @property
     def powerSet(self) -> Set:
         """ Returns a powerSet of this object """
-        return Set(binding_quantity=(self, ), quantor=self.quantor, association=f'P({self.association})', nested_depth=2)
+        if self.nested_depth == 1:
+            return Set(binding_quantity=(self, ), association=f'P({self.association})', nested_depth=2)
+        if self.nested_depth == 0 and len(self.binding_quantity) == 1:
+            return self.binding_quantity[0]
+        return replace(self, nested_depth=self.nested_depth + 1)
+
+    def reduce_power(self) -> Set:
+        """ Returns the input of a given powerSet """
+        if self.nested_depth < 1:
+            raise Exception(f"Cannot reduce the powerSet with nested_depth={self.nested_depth}")
+        # Was generated with powerSet methode
+        if self.nested_depth == 2 and len(self.binding_quantity) == 1:
+            return self.binding_quantity[1]
+        if not self.binding_quantity:
+            return Set(binding_quantity=(self, ), nested_depth=0)
+        return replace(self, nested_depth=self.nested_depth-1)
 
     def subset_of(self, other: Set) -> bool:
         """ Either self is other or self.binding_quantity is a subset of other else False """
+        # TODO: It must not be true subset fix that! (M, ((M, (), 1, Quantor.DEFINE, 1), (M, (), 1, Quantor.DEFINE, 1)), 1, Quantor.DEFINE, 1) is not necessarily a subset of (M, ((M, (), 1, Quantor.DEFINE, 1), (M, (), 1, Quantor.DEFINE, 1)), 1, Quantor.DEFINE, 2)
         if self == other:
             return True
         if not self.binding_quantity:
@@ -111,6 +127,8 @@ class Set(Object):
     @property
     def super_set(self) -> Set:
         """ Reccursively searches to it's superset """
+        if self.nested_depth != 1:
+            return self
         if len(self.binding_quantity) == 0:
             return self
         if len(self.binding_quantity) == 1:

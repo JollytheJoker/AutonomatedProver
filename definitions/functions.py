@@ -329,11 +329,11 @@ class DiagonalRelation(DefinitionGenerator):
         self.input_set = to_statement(input_set)
 
     def __str__(self):
-        return f"\Delta_{self.input_set}"
+        return rf"\Delta_{self.input_set}"
 
     @cached_property
     def generate(self) -> Node:
-        """ \Delta_X = {(x, x) | x in X} """
+        """ Delta_X = {(x, x) | x in X} """
         X = unpack(self.input_set)
         diagonal_relation = Set(binding_quantity=(X, X))
         # y in \Delta_x <=> y[0] = y[1]
@@ -386,7 +386,7 @@ class ComposedRelation(DefinitionGenerator):
 
     @cached_property
     def generate(self) -> Node:
-        """ S \circ R = {(x, z) in X x Z | exsits y in Y: xRy and ySz} for R subsetq (X, Y), S subsetq (Y, Z) """
+        """ S circ R = {(x, z) in X x Z | exsits y in Y: xRy and ySz} for R subsetq (X, Y), S subsetq (Y, Z) """
         xz = Set(binding_quantity=(unpack(self.X), unpack(self.Z)), quantor=Quantor.FORALL, association='#0', nested_depth=0)
         y = Set(binding_quantity=(unpack(self.Y)), quantor=Quantor.EXISTS, nested_depth=0)
         condition = Statement(LogicalOperation.AND, Statement(RelateUnderRelation(self.relation_set1, xz[0], y)), Statement(RelateUnderRelation(self.relation_set2, y, xz[1])))

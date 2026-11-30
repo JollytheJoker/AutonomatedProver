@@ -3,7 +3,6 @@ import copy
 import uuid
 import warnings
 from abc import ABC, abstractmethod
-from codecs import backslashreplace_errors
 from collections import defaultdict
 from functools import cached_property
 from itertools import product, permutations
@@ -388,7 +387,7 @@ class Statement:
         return self.child_right == other.child_right and self.child_left == other.child_left
 
     def __hash__(self) -> int:
-        return hash((hash(self.node_function), hash(self.child_left), hash(self.child_right)))
+        return hash((self.node_function, self.child_left, self.child_right))
 
     @cached_property
     def taged_objects(self):
@@ -437,6 +436,18 @@ class Statement:
 
         return self.replace_with_list(replacement_list)
 
+    def insert_argument(self, *args) -> Statement:
+        """ Wrapper function for insert_argument function of node object """
+        if not isinstance(self.node_function, Node):
+            raise Exception(f"Can't insert argument on non Node node_function {self}")
+        args_unpacked = []
+        for arg in args:
+            if isinstance(arg, Statement):
+                args_unpacked.append(arg.node_function)
+            else:
+                args_unpacked.append(arg)
+        return Statement(self.node_function.insert_argument(*args_unpacked))
+
     def increasing_meta_mapping(self) -> Statement:
         """ Maps arbitrary metaobjects to increasing globally equal meta objects (so with names 0, 1, 2 etc. ) """
         self_shadow = self.create_shadow()
@@ -471,6 +482,9 @@ class Statement:
             return other.node_function.obj_type == Statement
 
         if isinstance(self.node_function, Node) and not _is_of_type(other.node_function, Node):
+            return False
+
+        elif isinstance(other.node_function, Node) and not _is_of_type(self.node_function, Node):
             return False
 
         elif isinstance(self.node_function, Bool) and not _is_of_type(other.node_function, Bool):
@@ -579,6 +593,7 @@ class Statement:
                     replacement_list_nodes.append((uneq_expr_other, uneq_expr_self))
                 else:
                     replacement_list_nodes.append((uneq_expr_self, uneq_expr_other))
+
             elif isinstance(self.node_function, Property) and isinstance(other.node_function, Property):
                 # Replace all the subnodes
                 for arg1, arg2 in _get_combined_vars(self.node_function, other.node_function).values():
@@ -601,6 +616,13 @@ class Statement:
         """ Runs the get_replacement_list function reccursively through tree structure """
         if self.primitive_eq(other):
             yield self.get_replacement_list(other, allow_bool_val_replacement, allow_self_node_size_increase)
+
+        # If self and other have a node_function of type Node, we also get a replacement list for all the graphs_nodes (e.g. if self: d(f(x(n)), x(n)) and other is x(S(m)) we would return n->S(m))
+        if isinstance(self.node_function, Node) and isinstance(other.node_function, Node):
+            for node in self.node_function.get_all_nodes():
+                replacement_dict_node, gives_equality = node.get_mappings_dict_for_replacement(other.node_function)
+                if gives_equality:
+                    yield [], [(s, t) for s, t in replacement_dict_node.items()]
 
         if self.child_left:
             for res_statement, res_node in self.child_left.get_replacement_lists_recc(other, allow_bool_val_replacement,
@@ -759,6 +781,11 @@ class Statement:
         if self == match_statement:
             return simplification, True
 
+        if isinstance(self.node_function, Node) and isinstance(match_statement.node_function, Node) and isinstance(simplification.node_function, Node):
+            new_node_function = self.node_function.remap_objects({match_statement.node_function: simplification.node_function})
+        else:
+            new_node_function = self.node_function
+
         if self.child_left is not None:
             new_left, left_changed = self.child_left._static_simplify(match_statement, simplification)
         else:
@@ -784,7 +811,7 @@ class Statement:
                     property_copy.__dict__[key] = val._static_simplify(match_statement, simplification)[0].node_function
             return replace(self, node_function=property_copy, child_left=new_left, child_right=new_right), left_changed or right_changed or (property_copy != self.node_function)
 
-        return replace(self, child_left=new_left, child_right=new_right), left_changed or right_changed
+        return replace(self, child_left=new_left, child_right=new_right, node_function=new_node_function), left_changed or right_changed or (new_node_function != self.node_function)
 
     def simplify(self, match_statement: Statement, simplification: Statement, allow_bool_val_replacement: int = 0,
                  allow_self_node_size_increase: bool = True, allow_non_injective_mappings: bool = True) -> Generator[Statement]:
@@ -809,12 +836,12 @@ class Statement:
         """ Checks ats from this node for match_statement structure. If inherits match_statement structure, we will replace it with the simplification accordingly (under preservation of the replacement list) """
         for replacement_list_statements, replacement_list_nodes in self.get_replacement_lists_recc(match_statement, allow_bool_val_replacement,
                                                                 allow_self_node_size_increase):
-            '''print('Got following replacement_lists: ')
+            print('Got following replacement_lists: ')
             for s, t in replacement_list_statements:
                 print(f'{s}->{t}')
             print('Nodewiese: ')
             for s, t in replacement_list_nodes:
-                print(f'{s}->{t}')'''
+                print(f'{s}->{t}')
 
             # Check for direct match_statement_replacements
             if replacement_list_statements and match_statement in [t for _, t in replacement_list_statements]:
@@ -841,13 +868,6 @@ class Statement:
                     if any(nodes in boolean_assigned_nodes for nodes in self.get_nodes()):
                         continue
 
-            '''new_self = self.replace_node_expressions(replacement_list_nodes)
-            new_self = new_self.replace_with_list(replacement_list_statements)
-            new_match = match_statement.replace_node_expressions(replacement_list_nodes)
-            new_match = new_match.replace_with_list(replacement_list_statements)
-            new_simplification = simplification.replace_node_expressions(replacement_list_nodes)
-            new_simplification = new_simplification.replace_with_list(replacement_list_statements)'''
-
             new_self = self.combined_replace(replacement_list_statements, replacement_list_nodes)
             new_match = match_statement.combined_replace(replacement_list_statements, replacement_list_nodes)
             new_simplification = simplification.combined_replace(replacement_list_statements, replacement_list_nodes)
@@ -857,10 +877,15 @@ class Statement:
             if applied_match_statement and result.canonical != self:
                 yield result.canonical, replacement_list_statements
             else:
-                print(f'Skipped {result}')
+                print(f'Skipped {result}, {applied_match_statement}')
                 print(new_self)
                 print(new_match)
                 print(new_simplification)
+
+        # Also try just a static simplify version
+        result, applied_match_statement = self._static_simplify(match_statement, simplification)
+        if applied_match_statement and result.canonical != self:
+            yield result.canonical, []
 
     def create_shadow(self) -> Statement:
         """ Returns a shadow version of the statement that removes names from undefined objects and creates shadow objects of them to avoid id-mismatches when they weren't defined properly independent upon creation """
