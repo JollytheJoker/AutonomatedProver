@@ -54,6 +54,12 @@ class Object(ABC):
         """ Tuple of the objects abstract representation """
         pass
 
+    def create_shadow(self):
+        """ Gives another association if quantor is Forall """
+        if self.quantor == Quantor.FORALL:
+            return replace(self, association=str(uuid.uuid4())[:8])
+        return self
+
     def __eq__(self, other: Object) -> bool:
         if type(self) is not type(other):
             return False

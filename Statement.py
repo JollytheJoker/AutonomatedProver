@@ -619,10 +619,10 @@ class Statement:
 
         # If self and other have a node_function of type Node, we also get a replacement list for all the graphs_nodes (e.g. if self: d(f(x(n)), x(n)) and other is x(S(m)) we would return n->S(m))
         if isinstance(self.node_function, Node) and isinstance(other.node_function, Node):
-            for node in self.node_function.get_all_nodes():
-                replacement_dict_node, gives_equality = node.get_mappings_dict_for_replacement(other.node_function)
-                if gives_equality:
-                    yield [], [(s, t) for s, t in replacement_dict_node.items()]
+            for res in self.node_function.get_sub_graph_mappings(other.node_function):
+                yield [], [(s, t) for s, t in res.items()]
+            for res in other.node_function.get_sub_graph_mappings(self.node_function):
+                yield [], [(s, t) for s, t in res.items()]
 
         if self.child_left:
             for res_statement, res_node in self.child_left.get_replacement_lists_recc(other, allow_bool_val_replacement,
@@ -851,6 +851,12 @@ class Statement:
             if not valid:
                 continue
 
+            # TODO: Conflicts will raise an error
+            replacement_list_nodes, valid = _replacement_list_valid_nodes({s : t for s, t in replacement_list_nodes})
+            if not valid:
+                continue
+            replacement_list_nodes = [(s, t) for s, t in replacement_list_nodes.items()]
+
             '''# Also generate negated version
             for s, t in replacement_list:
                 replacement_list.append((s.negation, t.negation))'''
@@ -893,16 +899,15 @@ class Statement:
         shadowed_names = set()
 
         for leave_node in self.get_leave_nodes():
-            shadow = leave_node.create_shadow_node(shadowed_names)
+            shadow, shadowed_names = leave_node.create_shadow_node(shadowed_names)
 
             if shadow:
-                shadowed_names.add(leave_node.node_function.name)
                 shadow_replacements.append((leave_node, shadow))
                 shadow_replacements.append((leave_node.negation, shadow.negation))
 
         return self.replace_with_list(shadow_replacements).canonical
 
-    def create_shadow_node(self, shadowed_names: set[str]) -> Union[Statement, None]:
+    def create_shadow_node(self, shadowed_names: set[str]) -> Tuple[Union[Statement, None], set[str]]:
         """ Only create the shadow version on the current node function """
         if isinstance(self.node_function, MetaObject):
             meta_name = self.node_function.name
@@ -911,8 +916,13 @@ class Statement:
 
             shadowed_names.add(meta_name)
             shadow_meta = self.node_function.create_shadow()
-            return Statement(shadow_meta)
-        return None
+            return Statement(shadow_meta), shadowed_names
+        if isinstance(self.node_function, Node):
+            node_name = self.node_function.math_object.association
+
+            shadowed_names.add()
+            return Statement(self.node_function.create_shadow()), shadowed_names
+        return None, shadowed_names
 
 
 @dataclass(frozen=True, eq=False)
@@ -1349,6 +1359,7 @@ def _replacement_list_valid(replacement_lst: List[Tuple[Statement, Statement]], 
     # Find conflicts
     resolved_state = False
 
+    replacement_lst_resolved = updated_lst
     while not resolved_state:
         replacement_dict = {key: value for key, value in updated_lst}
         replacement_lst_resolved = []
@@ -1356,15 +1367,16 @@ def _replacement_list_valid(replacement_lst: List[Tuple[Statement, Statement]], 
 
         for key, value in updated_lst:
             conflict_solution_replacement = []
+            # A -> f(A) => !!!
             if any(hash(key) == hash(node) for node in value.get_leave_nodes()):
                 return [], False
 
+            # Resolve A -> f(B) with B -> C to A -> f(C)
             for node in value.get_leave_nodes():
 
                 if node in replacement_dict.keys():
                     resolved_state = False
-                    node_updated = replacement_dict[node]
-                    conflict_solution_replacement.append((node, node_updated))
+                    conflict_solution_replacement.append((node, replacement_dict[node]))
 
             replacement_lst_resolved.append((key, value.replace_with_list(conflict_solution_replacement)))
         updated_lst = replacement_lst_resolved
@@ -1381,12 +1393,46 @@ def _replacement_list_valid(replacement_lst: List[Tuple[Statement, Statement]], 
                 return [], False
 
         mapped_to_values.add(value)
-        #mapped_to_values |= set(value.get_leave_nodes())
         valid_mapped_keys.add(key)
         valid_mapped_keys.add(key.negation)
 
     return updated_lst, True
 
+
+def _replacement_list_valid_nodes(replacement_dict: Dict[Node, Node]) -> Tuple[Dict[Node, Node], bool]:
+    """
+    Checks if the replacement of nodes is valid, using similar techniques as the replacement_list_valid method from above
+    There are two types of conflicts that might make a replacement_dict invalid:
+    1. One mapping goes A->f(A)
+    2. There is a mapping A->B, A->C (B!=C), which cannot be resolved through A->C, B->C
+    While those flags can be checked we have an extra condition, that we'll aquiere iteratively:
+    We resolve A -> f(B) & B -> C to A -> f(C)
+    """
+    # FIRST FLAG
+    # False if any for any A->B there is a node C in B, where A = C
+    if any(key == node for key, value in replacement_dict.items() for node in value.get_all_nodes()):
+        return {}, False
+
+    # TODO: Second flag is currently redundant, since this is given by dictionary properties, however this might still occur: Build a wrapper hash class to fix that entry issue
+
+    # RESOLUTION
+    resolved = False
+    resolved_replacement_dict = replacement_dict
+    while not resolved:
+        resolved = True
+        temp_replacement = {}
+
+        for s, t in resolved_replacement_dict.items():
+            # Create a t resolution dict to resolve A -> f(B) (s, t) & B -> C to A -> f(C) [using B -> C]
+            t_resolution = {}
+            for node in t.get_all_nodes():
+                if node in resolved_replacement_dict.keys():
+                    resolved = False
+                    t_resolution[node] = resolved_replacement_dict[node]
+
+            temp_replacement[s] = t.remap_objects(t_resolution)
+        resolved_replacement_dict = temp_replacement
+    return resolved_replacement_dict, True
 
 def _get_boolean_assigned_nodes(replacement_lst: List[Tuple[Statement, Statement]]) -> List[Statement]:
     """ Returns all the nodes that got identified with a boolean value directly or indirectly (e.g. A->B, B->T) => [A, B] """

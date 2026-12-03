@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+import copy
 import math
 from collections import deque
 from functools import cached_property
@@ -219,7 +221,7 @@ class ArgumentSlot:
 
             for e_binding, d_binding in zip(edge_binding, desired_binding):
                 if not e_binding.subset_of(d_binding):
-                    breakpoint()
+                    # breakpoint()
                     raise Exception(f"Edge's binding_quantity doesn't match the desired output {edge_binding} vs. {desired_binding}")
 
     def get_pointed_nodes(self) -> Tuple[Node, ...]:
@@ -636,7 +638,7 @@ class Node:
         if not mapping:
             mapping = {}
         self_math_object = self.math_object
-        other_math_object = self.math_object
+        other_math_object = other.math_object
 
         # LEAVE-NODES
         if not self.argument_slots:
@@ -674,6 +676,15 @@ class Node:
                 mapping[self_reduced] = other_reduced
 
         return mapping, True
+
+    def get_sub_graph_mappings(self, other: Node) -> List[Dict[Node, Node]]:
+        """ Gets all the possible mapping dictionaries from get_mappings_dict_for_replacement of all the subgraphs """
+        mappings = []
+        for node in self.get_all_nodes():
+            mapping, valid = node.get_mappings_dict_for_replacement(other)
+            if valid and mapping:
+                mappings.append(mapping)
+        return mappings
 
     def remap_objects(self, mapping: Dict[Node, Node], memo: Dict[Node, Node] = None) -> Node:
         """ Rebuilds ExpressionTree by replacing nodes with mapping nodes. Use memo parameter to stop rebuilding the same nodes multiple times """
@@ -730,6 +741,17 @@ class Node:
             visited.append(node)
 
         return visited
+
+    def create_shadow(self) -> Node:
+        """
+        Returns a shadow version of the node that removes names from undefined objects and creates shadow objects of them to avoid id-mismatches when they weren't defined properly independent upon creation
+        This is specificially done by replacing every for_all object with a copy and different name
+        """
+        self_shadow = copy.copy(self)
+        for node in self_shadow.get_all_nodes():
+            node.__dict__['math_object'] = node.math_object.create_shadow()
+        return self_shadow
+
 
 # UNION OF DIFFERENT OBJECT FUNCTIONS
 def eq(obj, other):
@@ -996,7 +1018,10 @@ def cmr(state1: CycleState, state2: CycleState, comparison_func: Callable[[Union
         else:
             new_node2 = edge2.to_node
 
-        if not comparison_func(new_node1, new_node2):
+        cmp = comparison_func(new_node1, new_node2)
+        if not cmp:
+            if new_node1.math_object == new_node2.math_object and len(new_node1.argument_slots) == 1 and len(new_node2.argument_slots) == 1:
+                return new_node1.argument_slots[0].edge_sequence[0].to_node, new_node2.argument_slots[0].edge_sequence[0].to_node, False
             return new_node1, new_node2, False
         return None, None, True
 
