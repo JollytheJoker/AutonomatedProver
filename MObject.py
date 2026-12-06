@@ -54,12 +54,6 @@ class Object(ABC):
         """ Tuple of the objects abstract representation """
         pass
 
-    def create_shadow(self):
-        """ Gives another association if quantor is Forall """
-        if self.quantor == Quantor.FORALL:
-            return replace(self, association=str(uuid.uuid4())[:8])
-        return self
-
     def __eq__(self, other: Object) -> bool:
         if type(self) is not type(other):
             return False
@@ -67,6 +61,11 @@ class Object(ABC):
         if self.quantor == Quantor.DEFINE or other.quantor == Quantor.DEFINE:
             return self.binding_quantity == other.binding_quantity and self.quantor == other.quantor and self.obj_id == other.obj_id
         return self.binding_quantity == other.binding_quantity and self.quantor == other.quantor and self.obj_id == other.obj_id
+
+    @abstractmethod
+    def generated_copy(self) -> Object:
+        """ Creates a copy of the object that will also get the correct id """
+        pass
 
 
 @dataclass(frozen=True, eq=False)
@@ -87,6 +86,8 @@ class Set(Object):
         for el, bi in zip(self.indexed_elements, self.binding_quantity):
             if not el.powerSet.subset_of(self.binding_quantity):
                 raise Exception(f"{el} is not an element of {self.binding_quantity}")
+
+        _ = self.obj_id
 
     @property
     def as_tuple(self) -> Tuple:
@@ -126,6 +127,9 @@ class Set(Object):
             return False
         return all(set_self.subset_of(set_other) for set_self, set_other in zip(self.binding_quantity, other.binding_quantity))
 
+    def generated_copy(self) -> Set:
+        return Set(binding_quantity=self.binding_quantity, quantor=self.quantor, nested_depth=self.nested_depth, indexed_elements=self.indexed_elements)
+
     @cached_property
     def variable(self):
         return self.nested_depth == 0
@@ -143,7 +147,6 @@ class Set(Object):
         for s in self.binding_quantity:
             partial_super_sets.append(s.super_set)
         return Set(binding_quantity=tuple(partial_super_sets))
-
 
     def __repr__(self):
         return f'(M, {self.binding_quantity}, {self.nested_depth}, {self.quantor}, {self.obj_id})'
@@ -174,6 +177,7 @@ class Set(Object):
             return self.indexed_elements[item]
         return self.autogenerate_indexed_elements[item]
 
+
 @dataclass(frozen=True, eq=False)
 class Function(Object):
     """ A base function that has exactly two values in its binding quantity an in- and output set """
@@ -186,6 +190,8 @@ class Function(Object):
             warning = f'Automatically setting desired_input_types of {self} to all Set'
             #warnings.warn(warning)
             self.__dict__['desired_input_types'] = tuple([Set] * max(len(self.binding_quantity[0].binding_quantity), 1))
+        # Has to be called to generate id to avoid conflicts
+        self.obj_id
 
     @property
     def as_tuple(self) -> Tuple:
@@ -207,3 +213,6 @@ class Function(Object):
         if self.association:
             return f'{self.association}'
         return f'{self.quantor} Function_{self.obj_id}: {str(self.binding_quantity[0])} -> {str(self.binding_quantity[1])}'
+
+    def generated_copy(self) -> Function:
+        return Function(binding_quantity=self.binding_quantity, quantor=self.quantor, desired_input_types=self.desired_input_types)

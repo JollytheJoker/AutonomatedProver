@@ -64,12 +64,14 @@ fxn = Node(f).insert_argument(xn)
 sequence_definition = Statement(Relation.EQUAL, Statement(xSn), Statement(fxn))
 
 print('\n')
-print(sequence_definition)
+
 
 """ PROVE START """
 # d(x(S(n)), x(n))
 dxSnxn = metric_space.metric.insert_argument(xSn, xn)
+sequence_definition = sequence_definition.create_shadow()
 print(dxSnxn) # d(x(Succesor(c219bd27)), x(c219bd27))
+print(sequence_definition)
 print('\n')
 ver1 = next(dxSnxn.simplify(sequence_definition.child_left, sequence_definition.child_right)) # d(f(x(Succesor(n))), x(Succesor(n)))
 print('Gave: ', ver1)
@@ -85,7 +87,8 @@ print('\n' * 5)
 defi = contraction_f.definition()
 print(defi)
 print(dffxmfxm)
-for res in dffxmfxm.simplify(defi.child_left, defi.child_right):
-    print('Result: ', res)
+ver2 = next(dffxmfxm.simplify(defi.child_left, defi.child_right))
+print(ver2)
+
 
 

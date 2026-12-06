@@ -1,5 +1,5 @@
 from __future__ import annotations
-
+import uuid
 import copy
 import math
 from collections import deque
@@ -742,15 +742,28 @@ class Node:
 
         return visited
 
-    def create_shadow(self) -> Node:
+    def create_shadow(self, object_dict: Union[dict[Union[str, Object], Union[str, Object]], None] = None) -> Tuple[Node, dict[str, str]]:
         """
         Returns a shadow version of the node that removes names from undefined objects and creates shadow objects of them to avoid id-mismatches when they weren't defined properly independent upon creation
         This is specificially done by replacing every for_all object with a copy and different name
         """
-        self_shadow = copy.copy(self)
+        if object_dict is None:
+            object_dict = {}
+
+        self_shadow = copy.deepcopy(self)
         for node in self_shadow.get_all_nodes():
-            node.__dict__['math_object'] = node.math_object.create_shadow()
-        return self_shadow
+            if node.math_object.quantor == Quantor.FORALL:
+                print(f'HERE: {node.math_object}, {node.math_object.__repr__()}')
+                for s, t in object_dict.items():
+                    print(s, t)
+                    print(s.__repr__())
+                if node.math_object in object_dict.keys():
+                    node.__dict__['math_object'] = object_dict[node.math_object]
+                else:
+                    shadow_object = node.math_object.generated_copy()
+                    object_dict[node.math_object] = shadow_object
+                    node.__dict__['math_object'] = shadow_object
+        return self_shadow, object_dict
 
 
 # UNION OF DIFFERENT OBJECT FUNCTIONS
@@ -1020,8 +1033,10 @@ def cmr(state1: CycleState, state2: CycleState, comparison_func: Callable[[Union
 
         cmp = comparison_func(new_node1, new_node2)
         if not cmp:
-            if new_node1.math_object == new_node2.math_object and len(new_node1.argument_slots) == 1 and len(new_node2.argument_slots) == 1:
-                return new_node1.argument_slots[0].edge_sequence[0].to_node, new_node2.argument_slots[0].edge_sequence[0].to_node, False
+            # UNPACK
+            while new_node1.math_object == new_node2.math_object and len(new_node1.argument_slots) == 1 and len(new_node2.argument_slots) == 1:
+                new_node1 = new_node1.argument_slots[0].edge_sequence[0].to_node
+                new_node2 = new_node2.argument_slots[0].edge_sequence[0].to_node
             return new_node1, new_node2, False
         return None, None, True
 
@@ -1160,3 +1175,8 @@ def switch_nodes_order(node1: Node, node2: Node) -> Union[None, bool]:
         return False
     return switch_orders_flag
 
+
+'''def unpack(node1: Node, node2: Node) -> Tuple[Node, Node]:
+    """ Unpacks nodes as far as possible to find equality step, if f(A), f(B) this will give A, B """
+    if node1.math_object == node2.math_object:
+        if'''

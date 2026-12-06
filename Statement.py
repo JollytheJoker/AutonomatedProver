@@ -836,12 +836,12 @@ class Statement:
         """ Checks ats from this node for match_statement structure. If inherits match_statement structure, we will replace it with the simplification accordingly (under preservation of the replacement list) """
         for replacement_list_statements, replacement_list_nodes in self.get_replacement_lists_recc(match_statement, allow_bool_val_replacement,
                                                                 allow_self_node_size_increase):
-            print('Got following replacement_lists: ')
+            '''print('Got following replacement_lists: ')
             for s, t in replacement_list_statements:
                 print(f'{s}->{t}')
             print('Nodewiese: ')
             for s, t in replacement_list_nodes:
-                print(f'{s}->{t}')
+                print(f'{s}->{t}')'''
 
             # Check for direct match_statement_replacements
             if replacement_list_statements and match_statement in [t for _, t in replacement_list_statements]:
@@ -883,10 +883,11 @@ class Statement:
             if applied_match_statement and result.canonical != self:
                 yield result.canonical, replacement_list_statements
             else:
-                print(f'Skipped {result}, {applied_match_statement}')
+                pass
+                '''print(f'Skipped {result}, {applied_match_statement}')
                 print(new_self)
                 print(new_match)
-                print(new_simplification)
+                print(new_simplification)'''
 
         # Also try just a static simplify version
         result, applied_match_statement = self._static_simplify(match_statement, simplification)
@@ -896,7 +897,7 @@ class Statement:
     def create_shadow(self) -> Statement:
         """ Returns a shadow version of the statement that removes names from undefined objects and creates shadow objects of them to avoid id-mismatches when they weren't defined properly independent upon creation """
         shadow_replacements: List[Tuple[Statement, Statement]] = []
-        shadowed_names = set()
+        shadowed_names = {}
 
         for leave_node in self.get_leave_nodes():
             shadow, shadowed_names = leave_node.create_shadow_node(shadowed_names)
@@ -907,21 +908,21 @@ class Statement:
 
         return self.replace_with_list(shadow_replacements).canonical
 
-    def create_shadow_node(self, shadowed_names: set[str]) -> Tuple[Union[Statement, None], set[str]]:
+    def create_shadow_node(self, shadowed_names: dict[Union[str, Object], Union[str, Object]]) -> Tuple[Union[Statement, None], dict[str, str]]:
         """ Only create the shadow version on the current node function """
         if isinstance(self.node_function, MetaObject):
             meta_name = self.node_function.name
-            if meta_name in shadowed_names:
-                return None
+            # Skip that since replacement deals with that already
+            if meta_name in shadowed_names.keys():
+                return None, shadowed_names
 
-            shadowed_names.add(meta_name)
             shadow_meta = self.node_function.create_shadow()
+            shadowed_names[meta_name] = shadow_meta.name
             return Statement(shadow_meta), shadowed_names
         if isinstance(self.node_function, Node):
-            node_name = self.node_function.math_object.association
-
-            shadowed_names.add()
-            return Statement(self.node_function.create_shadow()), shadowed_names
+            # This automatically adds the objects association into the dictionary
+            shadow_node, shadowed_names = self.node_function.create_shadow(shadowed_names)
+            return Statement(shadow_node), shadowed_names
         return None, shadowed_names
 
 
@@ -1408,6 +1409,9 @@ def _replacement_list_valid_nodes(replacement_dict: Dict[Node, Node]) -> Tuple[D
     While those flags can be checked we have an extra condition, that we'll aquiere iteratively:
     We resolve A -> f(B) & B -> C to A -> f(C)
     """
+    # UNPACKING STEP: f(A) -> f(B) => A -> B
+
+
     # FIRST FLAG
     # False if any for any A->B there is a node C in B, where A = C
     if any(key == node for key, value in replacement_dict.items() for node in value.get_all_nodes()):
