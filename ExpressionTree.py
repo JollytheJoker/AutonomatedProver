@@ -247,6 +247,11 @@ class ArgumentSlot:
 
         return tuple(new_edge_sequence)
 
+    def to_string(self, visited: set[Node]):
+        res = '《'
+        for edge in self.edge_sequence[:-1]:
+            res += f'[{edge.weight}]{edge.to_node.math_object}, '
+        return res[:-2] + '》' + self.edge_sequence[-1].to_node.to_string(visited)
 
 class CycleState(NamedTuple):
     """ Capsule one state of a graph for one cycle on CMR-algorithm """
@@ -433,36 +438,58 @@ class Node:
         return Node(self.math_object, argument_slots=tuple(new_argument_slots))
 
     def __str__(self) -> str:
-        if self.argument_slots:
-            res = f'{str(self.math_object)}('
+        return self.to_string(set())
 
-            for arg_slot in self.argument_slots:
-                # Since this is an argument for validity of the argument slot edges have to be cyclical if there is a next edge (except an infinite case)
-                for edge in arg_slot.edge_sequence:
-                    if edge.cyclical:
-                        cycle = _get_cycle_nodes(edge.parent_node)
+    def to_string(self, visited: set) -> str:
+        if self in visited:
+            return '_'
 
-                        for cycle_node in cycle[1:]:
-                            if '_' in res:
-                                res.replace('_', f'{cycle_node.math_object}(')
+        visited |= {self}
+
+        if not self.argument_slots:
+            return str(self.math_object)
+
+        res = f'{self.math_object}('
+
+        for arg_slot in self.argument_slots:
+            # Since this is an argument for validity of the argument slot edges have to be cyclical if there is a next edge (except an infinite case)
+            if len(arg_slot.edge_sequence) > 1:
+                res += '《'
+            for edge in arg_slot.edge_sequence:
+                if edge.cyclical:
+                    cycle = _get_cycle_nodes(edge.parent_node)
+
+                    res += f'[{edge.weight}]|'
+                    for cycle_node in cycle[1:]:
+                        if '_' in res:
+                            res = res.replace('_',f'{cycle_node.math_object}(', 1)
+                        else:
+                            res += f'{cycle_node.math_object}('
+
+                        for inner_arg_slot in cycle_node.argument_slots:
+                            # Avoid reccursion
+                            if any(edge.to_node in cycle for edge in inner_arg_slot.edge_sequence):
+                                res += '_'
                             else:
-                                res += f'{cycle_node.math_object}('
-                            for inner_arg_slot in cycle_node.argument_slots:
-                                # Avoid reccursion
-                                if any(edge in cycle for edge in inner_arg_slot.edge_sequence):
-                                    res += '_'
-                                res += str(inner_arg_slot) + ', '
-                            res = res[:-2] + ')'
-                        res += f'^({str(edge.weight)})'
+                                res += inner_arg_slot.to_string(visited)
+
+                            res += ', '
+
+                        res = res[:-2] + ')'
+                    res += '|'
+
+                else:
+                    to_node = edge.to_node
+
+                    if to_node is self:
+                        res += '..., '
                     else:
-                        to_node = arg_slot.edge_sequence[0].to_node
-                        if to_node is self:
-                            res += '..., '
-                        res += str(to_node) + ', '
-
-            return res[:-2] + ')'
-
-        return f'{str(self.math_object)}'
+                        res += to_node.to_string(set()) + ', '
+                if len(arg_slot.edge_sequence) > 1:
+                    res += '; '
+            if len(arg_slot.edge_sequence) > 1:
+                res = res[:-4] + '》  '
+        return res[:-2] + ')'
 
     def __hash__(self) -> int:
         """
@@ -628,7 +655,10 @@ class Node:
                 new_node = edge.to_node
 
                 for res, parent in new_node.primitive_contains(other, visited, print_trace):
-                    yield res, parent
+                    if parent:
+                        yield res, parent
+                    else:
+                        yield res, self
 
         if print_trace: print("Contains check done")
 
@@ -791,6 +821,11 @@ def id_less_eq(obj, other):
     if isinstance(obj, ArgumentSlot) or isinstance(obj, Node):
         return obj.id_less_eq(other)
     raise Exception(f"Can not compare {obj} and {other}, id_less_eq is not defined for {type(obj)}")
+
+def structrual_eq(obj, other):
+    if isinstance(obj, ArgumentSlot) or isinstance(obj, Node):
+        return obj.structrual_equal(other)
+    raise Exception(f"Can not compare {obj} and {other}, structural_eq is not defined for {type(obj)}")
 
 # HELPER FUNCTIONS FOR NODE OBJECT CREATION
 def _get_object_instance_of_functions_standart_output(obj: Object) -> Object:
