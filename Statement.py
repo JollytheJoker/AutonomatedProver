@@ -175,6 +175,57 @@ OPERATION_PROPERTIES = {
     #LogicalOperation.DOUBLEARROW: OperationProperties(associative=True, commutative=True)
 }
 
+class ReplacementTrace:
+    """
+    This class will trace all the replacements done.
+    Given multiple simplification steps, it saves all the replacements of nodes and statements.
+    The class provides methode to assess the graph structure from all those replacements like
+    reworking to an original definition. Also saves to this scope global statement_replacements,
+    so if A->B & B->C (later), then it will save A->C as well
+    """
+    def __init__(self):
+        self.statement_replacements = {}
+        self.global_statement_replacements = {}
+        self.node_replacements = {}
+        self.global_node_replacements = {}
+
+    def push_statements(self, statement_replacements: dict[Statement, Statement]) -> None:
+        """ Adds statement replacements to the list and updates global replacements """
+        self.statement_replacements |= statement_replacements
+        # Case A->B & B->C => A->C
+        self.global_statement_replacements |= {key: statement_replacements[value] for key, value in self.global_statement_replacements.items() if value in statement_replacements}
+        self.global_statement_replacements |= statement_replacements
+
+    def push_nodes(self, node_replacements: dict[Node, Node]) -> None:
+        """ Adds node replacements to the list and updates global replacements """
+        self.node_replacements |= node_replacements
+        # Case A->B & B->C => A->C
+        self.global_node_replacements |= {key: node_replacements[value] for key, value in self.global_node_replacements.items() if value in node_replacements}
+        self.global_node_replacements |= node_replacements
+
+    def push(self, statement_replacements: dict[Statement, Statement], node_replacements: dict[Node, Node]) -> None:
+        """ Pushes both statements and nodes """
+        self.push_statements(statement_replacements)
+        self.push_nodes(node_replacements)
+
+    def trace(self, item: Union[Statement, Node]) -> Set[Union[Statement, Node]]:
+        """ Returns the 'trace' of an item. The trace is a set of items that were replaced to the item at some point or indirectly. """
+        if isinstance(item, Statement):
+            return set(key for key, i in self.global_statement_replacements.items() if i == item)
+        if isinstance(item, Node):
+            return set(key for key, i in self.global_node_replacements.items() if i == item)
+        raise Exception(f"Can't trace an item of type {type(item)}")
+
+    def copy(self):
+        self_copy = ReplacementTrace()
+
+        self_copy.statement_replacements = self.statement_replacements
+        self_copy.node_replacements = self.node_replacements
+        self_copy.global_statement_replacements = self.global_statement_replacements
+        self_copy.global_node_replacements = self.global_node_replacements
+
+        return self_copy
+
 
 @dataclass(frozen=True)
 class Statement:
@@ -825,23 +876,23 @@ class Statement:
             -> 2 => only other metaobjects can be replaced with boolean variables
             -> 3 => boolean variable replacement is allowed
         """
-        for res, _ in self.simplify_return_replacement_list(match_statement, simplification, allow_bool_val_replacement,
+        for res, _ in self.simplify_return_replacement(match_statement, simplification, allow_bool_val_replacement,
                                                             allow_self_node_size_increase, allow_non_injective_mappings):
             yield res
 
-    def simplify_return_replacement_list(self, match_statement: Statement, simplification: Statement,
+    def simplify_return_replacement(self, match_statement: Statement, simplification: Statement,
                                          allow_bool_val_replacement: int = 0,
-                                         allow_self_node_size_increase: bool = True, allow_non_injective_mappings: bool = True) -> Generator[
-        Tuple[Statement, List[Tuple[Statement, Statement]]]]:
+                                         allow_self_node_size_increase: bool = True, allow_non_injective_mappings: bool = True, replacement_trace: ReplacementTrace = ReplacementTrace()) -> Generator[
+        Tuple[Statement, ReplacementTrace]]:
         """ Checks ats from this node for match_statement structure. If inherits match_statement structure, we will replace it with the simplification accordingly (under preservation of the replacement list) """
         for replacement_list_statements, replacement_list_nodes in self.get_replacement_lists_recc(match_statement, allow_bool_val_replacement,
                                                                 allow_self_node_size_increase):
-            '''print('Got following replacement_lists: ')
+            print('Got following replacement_lists: ')
             for s, t in replacement_list_statements:
                 print(f'{s}->{t}')
             print('Nodewiese: ')
             for s, t in replacement_list_nodes:
-                print(f'{s}->{t}')'''
+                print(f'{s}->{t}')
 
             # Check for direct match_statement_replacements
             if replacement_list_statements and match_statement in [t for _, t in replacement_list_statements]:
@@ -881,7 +932,10 @@ class Statement:
             # Replace match_statement with simplification
             result, applied_match_statement = new_self._static_simplify(new_match, new_simplification)
             if applied_match_statement and result.canonical != self:
-                yield result.canonical, replacement_list_statements
+                replacement_trace_copy = replacement_trace.copy()
+                replacement_trace_copy.push({s: t for s, t in replacement_list_statements},
+                                            {s: t for s, t in replacement_list_nodes})
+                yield result.canonical, replacement_trace_copy
             else:
                 pass
                 '''print(f'Skipped {result}, {applied_match_statement}')
@@ -892,7 +946,7 @@ class Statement:
         # Also try just a static simplify version
         result, applied_match_statement = self._static_simplify(match_statement, simplification)
         if applied_match_statement and result.canonical != self:
-            yield result.canonical, []
+            yield result.canonical, replacement_trace
 
     def create_shadow(self) -> Statement:
         """ Returns a shadow version of the statement that removes names from undefined objects and creates shadow objects of them to avoid id-mismatches when they weren't defined properly independent upon creation """
@@ -980,7 +1034,6 @@ class Property(ABC):
         if not isinstance(other, Property):
             return False # TODO: Implement equivalent definition comparision
         return vars(self) == vars(other)
-
 
 
 """

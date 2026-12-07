@@ -1,5 +1,6 @@
 from typing import List, Tuple, Set
-from Statement import Statement, kbo_compare, create_shadow_version, MetaObject, LogicalOperation, Bool
+from Statement import Statement, kbo_compare, create_shadow_version, MetaObject, LogicalOperation, Bool, \
+    ReplacementTrace
 
 
 def knuth_bendix_algorithm(axiom_system: List[Tuple[Statement, Statement]]) -> List[Tuple[Statement, Statement]]:
@@ -171,7 +172,7 @@ def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[
     return s_new
 
 
-def reducde_statement_modulo_directed_axioms_return_replacement_list(statement: Statement, system: List[Tuple[Statement, Statement]], allow_boolean_replacement: bool = True) -> Tuple[Statement, List[Tuple[Statement, Statement]]]:
+def reducde_statement_modulo_directed_axioms_return_replacement(statement: Statement, system: List[Tuple[Statement, Statement]], allow_boolean_replacement: bool = True) -> Tuple[Statement, ReplacementTrace]:
     # Only run if there are reducable node_function (e.g. &, xor)
     requiered_node_functions = {node.node_function for s, _ in system for node in s.get_nodes()}
 
@@ -182,7 +183,7 @@ def reducde_statement_modulo_directed_axioms_return_replacement_list(statement: 
         return False
 
     if not reducable_node_function():
-        return statement, []
+        return statement, ReplacementTrace()
 
     # Special rule: not P = P xor T
     replacement_list = []
@@ -195,25 +196,23 @@ def reducde_statement_modulo_directed_axioms_return_replacement_list(statement: 
 
     s_old = statement
     s_new = statement
-    replacement_list = []
+    replacement_trace = ReplacementTrace()
 
     def simplify(_s, _t):
         # Since a system is confluent we can just take the next simplification
         try:
-            return next(s_new.simplify_return_replacement_list(_s, _t, allow_self_node_size_increase=False, allow_bool_val_replacement=2 if allow_boolean_replacement else 0, allow_non_injective_mappings=False))
+            return next(s_new.simplify_return_replacement(_s, _t, allow_self_node_size_increase=False, allow_bool_val_replacement=2 if allow_boolean_replacement else 0, allow_non_injective_mappings=False, replacement_trace=replacement_trace))
         except StopIteration:
             return s_new, []
 
     for s, t in system:
-        s_new, replacement_list_tmp = simplify(*create_shadow_version(s, t))
-        replacement_list.extend(replacement_list_tmp)
+        s_new, replacement_trace = simplify(*create_shadow_version(s, t))
 
     while s_new != s_old:
         s_old = s_new
 
         for s, t in system:
-            s_new, replacement_list_tmp = simplify(*create_shadow_version(s, t))
-            replacement_list.extend(replacement_list_tmp)
+            s_new, replacement_trace = simplify(*create_shadow_version(s, t))
 
     # Fix replacement list
     '''fixed_replacement_list = []
@@ -231,4 +230,4 @@ def reducde_statement_modulo_directed_axioms_return_replacement_list(statement: 
         else:
             fixed_replacement_list.append((s, t))'''
 
-    return s_new, replacement_list
+    return s_new, replacement_trace

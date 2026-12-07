@@ -691,10 +691,10 @@ class Node:
         if memo is None:
             memo = {}
 
-        if self in mapping:
-            return mapping[self]
         if self in memo:
             return memo[self]
+        if self in mapping:
+            return mapping[self]
 
         new_argument_slots = []
         for argument_slot in self.argument_slots:
@@ -705,6 +705,30 @@ class Node:
             new_argument_slots.append(replace(argument_slot, edge_sequence=tuple(new_edge_sequence)))
 
         new_node = Node(math_object=self.math_object, argument_slots=tuple(new_argument_slots))
+
+        memo[self] = new_node
+        return new_node
+
+    def _remap_math_objects(self, mapping: Dict[Object, Object], memo: Dict[Node, Node] = None) -> Node:
+        """ Rebuilds this expressionTree by replacing nodes' math_objects with other math_objects. """
+        if memo is None:
+            memo = {}
+
+        if self in memo:
+            return self
+
+        new_argument_slots = []
+        for argument_slot in self.argument_slots:
+            new_edge_sequence = []
+            for edge in argument_slot.edge_sequence:
+                new_node = edge.to_node._remap_math_objects(mapping, memo)
+                new_edge_sequence.append(Edge(new_node, edge.weight, argument_slot.parent_node))
+            new_argument_slots.append(replace(argument_slot, edge_sequence=tuple(new_edge_sequence)))
+
+        if self.math_object in mapping:
+            new_node = Node(math_object=mapping[self.math_object], argument_slots=tuple(new_argument_slots))
+        else:
+            new_node = Node(math_object=self.math_object, argument_slots=tuple(new_argument_slots))
 
         memo[self] = new_node
         return new_node
@@ -750,20 +774,11 @@ class Node:
         if object_dict is None:
             object_dict = {}
 
-        self_shadow = copy.deepcopy(self)
-        for node in self_shadow.get_all_nodes():
-            if node.math_object.quantor == Quantor.FORALL:
-                print(f'HERE: {node.math_object}, {node.math_object.__repr__()}')
-                for s, t in object_dict.items():
-                    print(s, t)
-                    print(s.__repr__())
-                if node.math_object in object_dict.keys():
-                    node.__dict__['math_object'] = object_dict[node.math_object]
-                else:
-                    shadow_object = node.math_object.generated_copy()
-                    object_dict[node.math_object] = shadow_object
-                    node.__dict__['math_object'] = shadow_object
-        return self_shadow, object_dict
+        for node in self.get_all_nodes():
+            if node.math_object.quantor == Quantor.FORALL and node.math_object not in object_dict.keys():
+                object_dict[node.math_object] = node.math_object.generated_copy()
+
+        return self._remap_math_objects({s : t for s, t in object_dict.items() if isinstance(s, Object) and isinstance(t, Object)}), object_dict
 
 
 # UNION OF DIFFERENT OBJECT FUNCTIONS

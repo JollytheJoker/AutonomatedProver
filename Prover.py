@@ -1,8 +1,10 @@
 import copy
 from copy import replace
 from typing import List, Tuple, Set, Union, Generator
+
+from ExpressionTree import Node
 from Knuth_Bendix_Algorithm import reducde_statement_modulo_directed_axioms, \
-    reducde_statement_modulo_directed_axioms_return_replacement_list
+    reducde_statement_modulo_directed_axioms_return_replacement
 from Statement import Statement, Relation, LogicalOperation, Bool, canonicalize_ac, kbo_compare, MetaObject, \
     OPERATION_PROPERTIES, generate_ac_invariants, create_shadow_version, OperationProperties
 from collections import deque
@@ -184,8 +186,9 @@ def find_implicit_simplifications_from_axiom_definition(definition_obj: Statemen
     # Here we also use the not-canonical version of the axiom for replacements
     for invariant in generate_ac_invariants(axiom_obj):
         # Try to use Axiom to simplify definition_expr
-        for axiom_replaced_version, replacement_list_tmp in definition_expr.simplify_return_replacement_list(invariant, axiom_simplification, allow_bool_val_replacement=True):
+        for axiom_replaced_version, replacement_trace_tmp in definition_expr.simplify_return_replacement(invariant, axiom_simplification, allow_bool_val_replacement=True):
             # We don't want to identify the entire axiom with just one metaobject, this would be redundant
+            replacement_list_tmp = [(s, t) for s, t in replacement_trace_tmp.statement_replacements]
             if any(isinstance(s.node_function, MetaObject) and t == invariant for s, t in replacement_list_tmp):
                 continue
 
@@ -193,14 +196,14 @@ def find_implicit_simplifications_from_axiom_definition(definition_obj: Statemen
             original_replaced = definition_obj.replace_with_list(replacement_list_tmp)
 
             # Simplify over other axioms (here we can't replace metaobjects with boolean values)
-            final_version, replacement_list = reducde_statement_modulo_directed_axioms_return_replacement_list(axiom_replaced_version, logical_axioms)
+            final_version, replacement_trace = reducde_statement_modulo_directed_axioms_return_replacement(axiom_replaced_version, logical_axioms)
 
             # Apply replacement to other for as long as it changes
-            original_replaced = original_replaced.strong_replace_with_list(replacement_list)
+            original_replaced = original_replaced.strong_replace_with_list([(s, t) for s, t in replacement_trace.statement_replacements])
 
             # Repeat reduction phase on original
-            original_replaced, replacement_list = reducde_statement_modulo_directed_axioms_return_replacement_list(original_replaced, logical_axioms)
-            final_version = final_version.strong_replace_with_list(replacement_list)
+            original_replaced, replacement_trace = reducde_statement_modulo_directed_axioms_return_replacement(original_replaced, logical_axioms)
+            final_version = final_version.strong_replace_with_list([(s, t) for s, t in replacement_trace.statement_replacements])
 
             # Canonicalize
             original_replaced = original_replaced.canonical
@@ -299,4 +302,8 @@ def find_implicit_simplifications_from_axioms_definitions(definitions: List[Tupl
                     implicit_axioms.append((s, t))
 
     return implicit_axioms
+
+
+
+
 

@@ -64,13 +64,15 @@ fxn = Node(f).insert_argument(xn)
 sequence_definition = Statement(Relation.EQUAL, Statement(xSn), Statement(fxn))
 
 print('\n')
+print(Sn.argument_slots[0].edge_sequence[0].to_node.math_object.__repr__())
+print(fxn.argument_slots[0].edge_sequence[0].to_node.argument_slots[0].edge_sequence[0].to_node.math_object.__repr__())
 
 
 """ PROVE START """
 # d(x(S(n)), x(n))
 dxSnxn = metric_space.metric.insert_argument(xSn, xn)
 sequence_definition = sequence_definition.create_shadow()
-print(dxSnxn) # d(x(Succesor(c219bd27)), x(c219bd27))
+print(dxSnxn) # d(x(Succesor(n)), x(n))
 print(sequence_definition)
 print('\n')
 ver1 = next(dxSnxn.simplify(sequence_definition.child_left, sequence_definition.child_right)) # d(f(x(Succesor(n))), x(Succesor(n)))
