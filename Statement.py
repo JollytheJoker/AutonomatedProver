@@ -10,7 +10,7 @@ from typing import Union, Any, Generator, Dict, List, Tuple
 from ExpressionTree import Node, eq, get_unequal_parts_cmr_reduced, switch_nodes_order
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from MObject import Function, Set, Object
+from MObject import Function, Set, Object, Quantor
 
 
 # Standart Operations (Relations, Logical, Boolen-Values)
@@ -189,6 +189,12 @@ class ReplacementTrace:
         self.node_replacements = {}
         self.global_node_replacements = {}
 
+    def __str__(self):
+        return (f'STATEMENT REPLACEMENTS: \n' +
+                "\n".join(f'{s}->{t}' for s, t in self.statement_replacements.items()) +
+                f'NODE REPLACEMENTS: \n' +
+                "\n".join(f'{s}->{t}' for s, t in self.node_replacements.items()))
+
     def push_statements(self, statement_replacements: dict[Statement, Statement]) -> None:
         """ Adds statement replacements to the list and updates global replacements """
         self.statement_replacements |= statement_replacements
@@ -208,12 +214,20 @@ class ReplacementTrace:
         self.push_statements(statement_replacements)
         self.push_nodes(node_replacements)
 
-    def trace(self, item: Union[Statement, Node]) -> Set[Union[Statement, Node]]:
+    def trace(self, item: Union[Statement, Node]) -> set[Union[Statement, Node]]:
         """ Returns the 'trace' of an item. The trace is a set of items that were replaced to the item at some point or indirectly. """
         if isinstance(item, Statement):
             return set(key for key, i in self.global_statement_replacements.items() if i == item)
         if isinstance(item, Node):
             return set(key for key, i in self.global_node_replacements.items() if i == item)
+        raise Exception(f"Can't trace an item of type {type(item)}")
+
+    def contains_trace(self, item: Union[Statement, Node]) -> set[Union[Statement, Node]]:
+        """ Checks if item is inside the key graph's nodes """
+        if isinstance(item, Statement):
+            return set(key for key, i in self.global_statement_replacements.items() if item in i.get_nodes())
+        if isinstance(item, Node):
+            return set(key for key, i in self.global_node_replacements.items() if item in i.get_all_nodes())
         raise Exception(f"Can't trace an item of type {type(item)}")
 
     def copy(self):
@@ -437,6 +451,33 @@ class Statement:
 
         return self.child_right == other.child_right and self.child_left == other.child_left
 
+    def structural_equal(self, other: Statement) -> bool:
+        """ Checks if self is structurally equal to other """
+        if isinstance(self.node_function, LogicalOperation) or isinstance(self.node_function, Relation) or isinstance(self.node_function, Bool):
+            return self.node_function == other.node_function and self.child_left.structural_equal(other.child_left) and self.child_right.structural_equal(other.child_right)
+
+        if isinstance(self.node_function, Node) and isinstance(other.node_function, Node):
+            return self.node_function.structrual_equal(other.node_function)
+
+        if isinstance(self.node_function, MetaObject) and isinstance(other.node_function, MetaObject):
+            # TODO: Nested: f(A, A) != f(A, B)
+            return True
+
+        if isinstance(self.node_function, Property) and isinstance(other.node_function, Property):
+            if type(self.node_function) != type(other.node_function):
+                return False
+            for self_arg, other_arg in _get_combined_vars(self.node_function, other.node_function).values():
+                if not isinstance(self_arg, Statement):
+                    self_arg = Statement(self_arg)
+                if not isinstance(other_arg, Statement):
+                    other_arg = Statement(other_arg)
+                if not self_arg.structural_equal(other_arg):
+                    return False
+            return True
+
+        return False
+
+
     def __hash__(self) -> int:
         return hash((self.node_function, self.child_left, self.child_right))
 
@@ -585,11 +626,13 @@ class Statement:
         if self.primitive_eq(other):
             yield self
 
-        for res in self.child_left.primitive_contains(other):
-            yield res
+        if self.child_left and other.child_left:
+            for res in self.child_left.primitive_contains(other):
+                yield res
 
-        for res in other.child_right.primitive_contains(self):
-            yield res
+        if self.child_right and other.child_right:
+            for res in other.child_right.primitive_contains(self):
+                yield res
 
     def get_replacement_list(self, other: Statement, allow_bool_val_replacement: int,
                              allow_self_node_size_increase: bool,
@@ -638,12 +681,19 @@ class Statement:
                     return [(None, None)], [(None, None)]
 
             if isinstance(self.node_function, Node) and isinstance(other.node_function, Node):
-                uneq_expr_self, uneq_expr_other, _ = get_unequal_parts_cmr_reduced(self.node_function, other.node_function, eq)
-                # TODO: Write correct comparision methode
-                if len(uneq_expr_self.get_all_nodes()) > len(uneq_expr_other.get_all_nodes()):
-                    replacement_list_nodes.append((uneq_expr_other, uneq_expr_self))
-                else:
-                    replacement_list_nodes.append((uneq_expr_self, uneq_expr_other))
+                unequal_parts = list(get_unequal_parts_cmr_reduced(self.node_function, other.node_function, eq))
+                for uneq_expr_self, uneq_expr_other, _ in unequal_parts:
+                    # TODO: Write correct comparision methode
+                    if len(uneq_expr_self.get_all_nodes()) > len(uneq_expr_other.get_all_nodes()):
+                        replacement_list_nodes.append((uneq_expr_other, uneq_expr_self))
+                    else:
+                        replacement_list_nodes.append((uneq_expr_self, uneq_expr_other))
+
+                    # TODO: Make this read-friendlier
+                    if replacement_list_nodes[-1][0].node_object.quantor == Quantor.DEFINE:
+                        if replacement_list_nodes[-1][1].node_object.quantor == Quantor.DEFINE:
+                            return [(None, None)], [(None, None)]
+                        replacement_list_nodes[-1] = (replacement_list_nodes[-1][1], replacement_list_nodes[-1][0])
 
             elif isinstance(self.node_function, Property) and isinstance(other.node_function, Property):
                 # Replace all the subnodes
@@ -887,13 +937,6 @@ class Statement:
         """ Checks ats from this node for match_statement structure. If inherits match_statement structure, we will replace it with the simplification accordingly (under preservation of the replacement list) """
         for replacement_list_statements, replacement_list_nodes in self.get_replacement_lists_recc(match_statement, allow_bool_val_replacement,
                                                                 allow_self_node_size_increase):
-            print('Got following replacement_lists: ')
-            for s, t in replacement_list_statements:
-                print(f'{s}->{t}')
-            print('Nodewiese: ')
-            for s, t in replacement_list_nodes:
-                print(f'{s}->{t}')
-
             # Check for direct match_statement_replacements
             if replacement_list_statements and match_statement in [t for _, t in replacement_list_statements]:
                 continue
@@ -907,6 +950,14 @@ class Statement:
             if not valid:
                 continue
             replacement_list_nodes = [(s, t) for s, t in replacement_list_nodes.items()]
+
+            '''print('Got following replacement_lists: ')
+            for s, t in replacement_list_statements:
+                print(f'{s}->{t}')
+            print('Nodewiese: ')
+            for s, t in replacement_list_nodes:
+                print(f'{s}->{t}')
+            print()'''
 
             '''# Also generate negated version
             for s, t in replacement_list:
@@ -937,11 +988,11 @@ class Statement:
                                             {s: t for s, t in replacement_list_nodes})
                 yield result.canonical, replacement_trace_copy
             else:
-                pass
-                '''print(f'Skipped {result}, {applied_match_statement}')
+
+                print(f'Skipped {result}, {applied_match_statement}')
                 print(new_self)
                 print(new_match)
-                print(new_simplification)'''
+                print(new_simplification)
 
         # Also try just a static simplify version
         result, applied_match_statement = self._static_simplify(match_statement, simplification)
@@ -1462,8 +1513,20 @@ def _replacement_list_valid_nodes(replacement_dict: Dict[Node, Node]) -> Tuple[D
     While those flags can be checked we have an extra condition, that we'll aquiere iteratively:
     We resolve A -> f(B) & B -> C to A -> f(C)
     """
-    # UNPACKING STEP: f(A) -> f(B) => A -> B
+    # TODO: Must be refactored later, but works for now
+    # Get correct order
+    tmp_dict = {}
+    for s, t in replacement_dict.items():
+        if len(s.get_all_nodes()) > len(t.get_all_nodes()) and t.node_object.quantor == Quantor.FORALL:
+            tmp_dict[t] = s
+        else:
+            tmp_dict[s] = t
+    replacement_dict = tmp_dict
 
+    # Check that all replacements are valid as they stand
+    for s, t in replacement_dict.items():
+        if s.node_object.quantor == Quantor.DEFINE:
+            return {}, False
 
     # FIRST FLAG
     # False if any for any A->B there is a node C in B, where A = C
@@ -1487,7 +1550,10 @@ def _replacement_list_valid_nodes(replacement_dict: Dict[Node, Node]) -> Tuple[D
                     resolved = False
                     t_resolution[node] = resolved_replacement_dict[node]
 
-            temp_replacement[s] = t.remap_objects(t_resolution)
+            if t_resolution:
+                temp_replacement[s] = t.remap_objects(t_resolution)
+            else:
+                temp_replacement[s] = t
         resolved_replacement_dict = temp_replacement
     return resolved_replacement_dict, True
 

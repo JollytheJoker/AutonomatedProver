@@ -1,6 +1,6 @@
 from functools import cached_property
 from typing import Tuple, overload, Dict
-from Statement import Statement, LogicalOperation, Relation
+from Statement import Statement, LogicalOperation, Relation, MetaObject
 from MObject import Set, Quantor, Function, Object
 from ExpressionTree import Node
 from definitions.functions import QuotientSet
@@ -47,18 +47,20 @@ class NaturalNumbers(DefinitionGenerator):
 
 class Zero(DefinitionGenerator):
     """ 0:=emtpy_set """
-    def __init__(self, natural_numbers: NaturalNumbers):
-        if not isinstance(natural_numbers, NaturalNumbers):
-            raise Exception(f"Natural numbers must be of instanstance Natural numbers")
-        self.nat = natural_numbers
+    def __init__(self):
+        pass
 
     def __str__(self):
         return '0'
 
     @cached_property
-    def generate(self) -> Tuple[Set, Statement]:
-        zero = Set(binding_quantity=(unpack(self.nat.generate), ), nested_depth=0, association='0')
-        return zero, NotEmptySet(zero).definition().negation
+    def generate(self) -> Node:
+        try:
+            return _GENERATOR_OBJECTS[(type(self), ())]
+        except KeyError:
+            zero = Set(binding_quantity=(unpack(NaturalNumbers().generate), ), nested_depth=0, association='0')
+            _GENERATOR_OBJECTS[(type(self), ())] = Node(zero)
+            return Node(zero)
 
 
 def _in_natural_numbers(k):
@@ -100,32 +102,56 @@ class SuccessorFunction(OperationDefinitionGenerator):
 
 # TODO: Implement peano-strucutre?
 
+class _OperationNat(DefinitionGenerator):
+    def __init__(self, a, b, symbol: str):
+        instance_check_and_exception_raise(a, Set)
+        self.a = to_statement(a)
 
-class AddNat(FunctionDefinitionGenerator):
-    def __init__(self):
-        pass
+        instance_check_and_exception_raise(b, Set)
+        self.b = to_statement(b)
+
+        _in_natural_numbers(a)
+        _in_natural_numbers(b)
+
+        self._symbol = symbol
 
     def __str__(self):
-        return '+'
+        return self._symbol
 
     @cached_property
     def operation(self) -> Function:
-        nat: Set = unpack(NaturalNumbers.generate)
-        return Function(binding_quantity=(Set(binding_quantity=(nat, nat)), nat), association='+')
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), ())]
+        except KeyError:
+            nat: Set = unpack(NaturalNumbers().generate)
+            op_nat = Function(binding_quantity=(Set(binding_quantity=(nat, nat)), nat), association=self._symbol)           # Here goes the definition of that operation
+            # Here goes the definition of that operation
+            # a + b := S^b(a)
+            # TODO: Implement reccursive structure here with edge weigth
+            # definition = Statement(MetaObject(Statement))
+            # NODE_DEFINITIONS[self.generate] = definition
 
-    @classmethod
-    def __call__(clc, _a, _b):
-        """ a + b := S^b(a) """
-        instance_check_and_exception_raise(_a, Set)
-        instance_check_and_exception_raise(_b, Set)
-        a = to_statement(_a)
-        b = to_statement(_b)
-        if not _in_natural_numbers(a):
-            raise Exception(f'{a} is not a positive integer')
-        if not _in_natural_numbers(b):
-            raise Exception(f'{b} is not a positive integer')
+            _OPERATION_DEFINITIONS[(type(self), ())] = op_nat
+            return op_nat
 
-        # TODO: Implement reccursive structure here with edge weigth
+    @cached_property
+    def generate(self) -> Node:
+        return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
+
+
+class AddNat(_OperationNat):
+    def __init__(self, a, b):
+        super().__init__(a, b, '+_N')
+
+
+class SubNat(_OperationNat):
+    def __init__(self, a, b):
+        super().__init__(a, b, '-_N')
+
+
+class MultiplyNat(_OperationNat):
+    def __init__(self, a, b):
+        super().__init__(a, b, '⋅_N')
 
 
 # TODO: Maybe put this to be an order?
@@ -163,41 +189,13 @@ class Integers(DefinitionGenerator):
     @cached_property
     def generate(self) -> Node:
         # z in N^4, (z[0], z[1]) ~ (z[2], z[3]) <=> z[0] + z[3] = z[1] + z[2]
-        nat: Set = unpack(NaturalNumbers.generate)
+        nat: Set = unpack(NaturalNumbers().generate)
         z = Set(binding_quantity=(nat, nat, nat, nat), quantor=Quantor.FORALL, nested_depth=0, association='#0')
         condition = Statement(Relation.EQUAL, AddNat.__call__(z[0], z[3]), AddNat.__call__(z[1], z[2]))
         N2 = Set(binding_quantity=(nat, nat))
         equiv_relation = ConditionedSet(N2, condition).generate
 
         return QuotientSet(equiv_relation).generate
-
-
-class MultiplyNat(FunctionDefinitionGenerator):
-    def __init__(self):
-        pass
-
-    def __str__(self):
-        return '+'
-
-    @cached_property
-    def operation(self) -> Function:
-        nat: Set = unpack(NaturalNumbers.generate)
-        return Function(binding_quantity=(Set(binding_quantity=(nat, nat)), nat), association='+')
-
-    @classmethod
-    def __call__(clc, _a, _b):
-        """ a + b := S^b(a) """
-        instance_check_and_exception_raise(_a, Set)
-        instance_check_and_exception_raise(_b, Set)
-        a = to_statement(_a)
-        b = to_statement(_b)
-        if not _in_natural_numbers(a):
-            raise Exception(f'{a} is not a positive integer')
-        if not _in_natural_numbers(b):
-            raise Exception(f'{b} is not a positive integer')
-
-        # TODO: Implement reccursive structure here with edge weigth
-
 
 class Rationals(DefinitionGenerator):
     """ We similarly define the rationals over the quotient of (a, b) ~ (c, d) <=> ad = bc """
@@ -222,19 +220,35 @@ class Reals(DefinitionGenerator):
 
 
 class Add(OperationDefinitionGenerator):
-    def __init__(self):
-        pass
+    def __init__(self, a, b):
+        instance_check_and_exception_raise(a, Set)
+        self.a = to_statement(a)
+
+        instance_check_and_exception_raise(b, Set)
+        self.b = to_statement(b)
+
+        if not unpack(a).subset_of(unpack(Reals().generate)):
+            raise Exception(f'{a} is not in reals')
+
+        if not unpack(b).subset_of(unpack(Reals().generate)):
+            raise Exception(f'{b} is not in reals')
 
     def __str__(self):
         return '+'
 
     @cached_property
     def operation(self) -> Function:
-        pass
+        try:
+            return _OPERATION_DEFINITIONS[(type(self), ())]
+        except KeyError:
+            m = Function(binding_quantity=(Set(binding_quantity=(unpack(Reals().generate), unpack(Reals().generate))),
+                                           unpack(Reals().generate)), association='+')
+            _OPERATION_DEFINITIONS[(type(self), ())] = m
+            return m
 
     @cached_property
     def generate(self) -> Node:
-        pass
+        return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
 
 
 class Multiply(OperationDefinitionGenerator):

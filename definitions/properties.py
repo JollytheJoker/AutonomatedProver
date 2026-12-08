@@ -136,6 +136,6 @@ def build_and_combined_statement(*conditions: Union[Statement, Property]):
     return res
 
 
-# When generating and object, it must also put its definition into this set
+# When generating an object, it must also put its definition into this set
 NODE_DEFINITIONS: Dict[Node, Statement] = {}
 

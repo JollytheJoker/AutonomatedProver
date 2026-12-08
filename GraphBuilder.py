@@ -86,6 +86,7 @@ class GraphBuilder:
         node: _NodeBuilder,
         edge: _EdgeBuilder,
         idx: int,
+        sequence_index: int = -1
     ):
         """
         Adds an edge to a node argument slot at a desired index.
@@ -93,7 +94,14 @@ class GraphBuilder:
         if idx >= len(node.argument_slots):
             raise ValueError("Index out of range")
 
-        node.argument_slots[idx].edge_sequence.append(edge)
+        if sequence_index == -1:
+            node.argument_slots[idx].edge_sequence.append(edge)
+            return
+
+        if sequence_index >= len(node.argument_slots[idx].edge_sequence):
+            raise ValueError("Sequence index is out of range")
+
+        node.argument_slots[idx].edge_sequence.insert(sequence_index, edge)
 
     def add_edge(
         self,
@@ -169,7 +177,7 @@ class GraphBuilder:
             object.__setattr__(
                 edge,
                 "weight",
-                builder_edge.weight,
+                final_nodes[builder_edge.weight] if isinstance(builder_edge.weight, _NodeBuilder) else builder_edge.weight,
             )
 
             object.__setattr__(

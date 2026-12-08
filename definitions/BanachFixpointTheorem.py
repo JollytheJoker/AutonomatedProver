@@ -28,7 +28,7 @@ class MetricSpace(Property):
         z = Set(binding_quantity=(unpack(self.space), ), nested_depth=0, quantor=Quantor.FORALL)
 
         dxy = Statement(self.metric.node_function.insert_argument(x, y))
-        condition1 = Statement(LogicalOperation.DOUBLEARROW, Statement(Relation.EQUAL, dxy, to_statement(Zero.generate)), Statement(Relation.EQUAL, x, y))
+        condition1 = Statement(LogicalOperation.DOUBLEARROW, Statement(Relation.EQUAL, dxy, to_statement(Zero().generate)), Statement(Relation.EQUAL, to_statement(x), to_statement(y)))
 
         dyx = Statement(self.metric.node_function.insert_argument(y, x))
         condition2 = Statement(Relation.EQUAL, dxy, dyx)
@@ -116,7 +116,7 @@ class CauchySequence(Property):
         dxnx = self.metric_space.metric.node_function.insert_argument(xn, xm)
 
         lhs = Statement(LogicalOperation.AND, Statement(Relation.GEQ, to_statement(n), to_statement(N)), Statement(Relation.GEQ, to_statement(m), to_statement(N)))
-        return Statement(LogicalOperation.IMPLIES, lhs, Statement(Relation.LE, dxnx, e))
+        return Statement(LogicalOperation.IMPLIES, lhs, Statement(Relation.LEQ, Statement(dxnx), e))
 
 
 class CompleteMetricSpace(Property):

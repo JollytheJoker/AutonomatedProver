@@ -97,7 +97,9 @@ class Edge:
                         continue
 
                     # Add the cycle length of the edge to the sub_cycle_length to increase cylce_length of next edges to account for
-                    sub_cycle_length = _add_values(sub_cycle_length, _mul_values(edge.cycle_length, edge.weight))
+                    try: sub_cycle_length = _add_values(sub_cycle_length, _mul_values(edge.cycle_length, edge.weight))
+                    except TypeError:
+                        breakpoint()
         return False, 0
 
     @cached_property
@@ -142,19 +144,20 @@ class ArgumentSlot:
         if not isinstance(child_node, Set):
             return 1
 
-        nested_depth = child_node.nested_depth
-        for edge in self.edge_sequence[::-1][:-1]:
-            difference = nested_depth - edge.to_node.math_object.binding_quantity[0].nested_depth
+        return child_node.nested_depth
+
+        '''for edge in self.edge_sequence[::-1][:-1]:
+            difference = nested_depth - edge.to_node.node_object.nested_depth
             if difference < 0:
                 raise Exception(f"Nested depth doesn't suffice for functions input {edge.to_node.math_object}")
 
             nested_depth = edge.to_node.math_object.binding_quantity[1].nested_depth + difference
-        return nested_depth
+        return nested_depth'''
 
     @property
     def quantor(self) -> Quantor:
-        """ Checks if any edges node_objects' quantor is not FORALL """
-        return Quantor.EXISTS if any(edge.to_node.node_object.quantor == Quantor.EXISTS or edge.to_node.node_object.quantor == Quantor.DEFINE for edge in self.edge_sequence) else Quantor.FORALL
+        """ Checks if any edges math_objects' quantor is not FORALL """
+        return Quantor.EXISTS if any(edge.to_node.math_object.quantor == Quantor.EXISTS or edge.to_node.math_object.quantor == Quantor.DEFINE for edge in self.edge_sequence) else Quantor.FORALL
 
     @classmethod
     def create(cls, parent_node: Node, desired_output: Object, edge_sequence: Union[List[Edge], Tuple[Edge, ...]] = tuple()) -> ArgumentSlot:
@@ -726,6 +729,9 @@ class Node:
         if self in mapping:
             return mapping[self]
 
+        # Temporary memo entry
+        memo[self] = self
+
         new_argument_slots = []
         for argument_slot in self.argument_slots:
             new_edge_sequence = []
@@ -739,29 +745,21 @@ class Node:
         memo[self] = new_node
         return new_node
 
-    def _remap_math_objects(self, mapping: Dict[Object, Object], memo: Dict[Node, Node] = None) -> Node:
+    def _remap_math_objects(self, mapping: Dict[Object, Object]) -> Node:
         """ Rebuilds this expressionTree by replacing nodes' math_objects with other math_objects. """
-        if memo is None:
-            memo = {}
+        copy_self = copy.deepcopy(self)
+        for node in copy_self.get_all_nodes():
+            if node.math_object in mapping:
+                node.__dict__['math_object'] = mapping[node.math_object]
 
-        if self in memo:
-            return self
+            # Also replace edge weigth
+            for arg_slot in node.argument_slots:
+                for edge in arg_slot.edge_sequence:
+                    if not isinstance(edge.weight, Node):
+                        continue
+                    edge.__dict__['weight'] = edge.weight._remap_math_objects(mapping)
 
-        new_argument_slots = []
-        for argument_slot in self.argument_slots:
-            new_edge_sequence = []
-            for edge in argument_slot.edge_sequence:
-                new_node = edge.to_node._remap_math_objects(mapping, memo)
-                new_edge_sequence.append(Edge(new_node, edge.weight, argument_slot.parent_node))
-            new_argument_slots.append(replace(argument_slot, edge_sequence=tuple(new_edge_sequence)))
-
-        if self.math_object in mapping:
-            new_node = Node(math_object=mapping[self.math_object], argument_slots=tuple(new_argument_slots))
-        else:
-            new_node = Node(math_object=self.math_object, argument_slots=tuple(new_argument_slots))
-
-        memo[self] = new_node
-        return new_node
+        return copy_self
 
     @cached_property
     def kbo_weight(self) -> int:
@@ -928,34 +926,57 @@ def _is_greater(lhs: Union[int, float, Node], rhs: Union[int, float, Node]) -> b
 def _add_values(weight1: Union[int, float, Node], weight2: Union[int, float, Node]) -> Union[int, float, Node]:
     """ Helper function to add together two nodes """
     if isinstance(weight1, Node):
-        return operations["add"](weight1, _to_node(weight2))
+        from definitions.NumberSystems import AddNat
+        return AddNat(weight1, _to_node(weight2)).generate
     if isinstance(weight2, Node):
-        return operations["add"](_to_node(weight1), weight2)
+        from definitions.NumberSystems import AddNat
+        return AddNat(_to_node(weight1), weight2).generate
     return weight1 + weight2
 
 
 def _sub_values(weight1: Union[int, float, Node], weight2: Union[int, float, Node]) -> Union[int, float, Node]:
     """ Helper function to subtract two nodes """
     if isinstance(weight1, Node):
-        return operations["sub"](weight1, _to_node(weight2))
+        from definitions.NumberSystems import SubNat
+        return SubNat(weight1, _to_node(weight2)).generate
     if isinstance(weight2, Node):
-        return operations["sub"](_to_node(weight1), weight2)
+        from definitions.NumberSystems import SubNat
+        return SubNat(_to_node(weight1), weight2).generate
     return weight1 - weight2
 
 
 def _mul_values(weight1: Union[int, float, Node], weight2: Union[int, float, Node]) -> Union[int, float, Node]:
     """ Helper function to multiply together two nodes """
     if isinstance(weight1, Node):
-        return operations["mul"](weight1, _to_node(weight2))
+        from definitions.NumberSystems import MultiplyNat
+        return MultiplyNat(weight1, _to_node(weight2)).generate
     if isinstance(weight2, Node):
-        return operations["mul"](_to_node(weight1), weight2)
+        from definitions.NumberSystems import MultiplyNat
+        return MultiplyNat(_to_node(weight1), weight2).generate
     return weight1 * weight2
 
 
 def _int_to_node(val: int) -> Node:
     """ Converts integer value to node strucutre """
-    # TODO: Has to implemented
-    return Node(Set(binding_quantity=(definitions["integers"], ), nested_depth=0))
+    if isinstance(val, Node):
+        return val
+
+    from definitions.NumberSystems import NaturalNumbers, Zero, SuccessorFunction
+    from GraphBuilder import GraphBuilder
+    # n ≡ S^n(0)
+    zero = Zero().generate.math_object
+    succ = SuccessorFunction(zero).operation
+    builder = GraphBuilder()
+    succ_node = builder.add_node(succ, 1, NaturalNumbers().generate.math_object)
+    zero_node = builder.add_node(zero, 0)
+    succ_succ_edge = builder.add_edge(succ_node, val - 1, succ_node)
+    builder.add_edge_to_slot(succ_node, succ_succ_edge, 0)
+    succ_zero_edge = builder.add_edge(zero_node, 1, succ_node)
+    builder.add_edge_to_slot(succ_node, succ_zero_edge, 0)
+
+    builder.set_root_node(succ_node)
+
+    return builder.build()
 
 
 def _to_node(val: Union[int, float, Node]) -> Node:
@@ -1143,16 +1164,19 @@ def cmr(state1: CycleState, state2: CycleState, comparison_func: Callable[[Union
 
     return None, None, True
 
-def get_unequal_parts_cmr_reduced(expression1: Node, expression2: Node, comparison_func: Callable[[Union[Node, ArgumentSlot, Edge, Object], Union[Node, ArgumentSlot, Edge, Object]], bool]) -> Union[Tuple[None, None, bool], Tuple[Node, Node, bool]]:
+def get_unequal_parts_cmr_reduced(expression1: Node, expression2: Node, comparison_func: Callable[[Union[Node, ArgumentSlot, Edge, Object], Union[Node, ArgumentSlot, Edge, Object]], bool]) -> Generator[Union[Tuple[None, None, bool], Tuple[Node, Node, bool]]]:
     """ This function not only returns if two obejcts are equal, but also to what point equality holds. E.g. f(x) != f(y), but f = f => (x, y) """
     if expression1 is expression2:
-        return None, None, True
+        yield None, None, True
+        return
 
     if expression1.math_object != expression2.math_object:
-        return expression1, expression2, False
+        yield expression1, expression2, False
+        return
 
     if len(expression1.argument_slots) != len(expression2.argument_slots):
-        return expression1, expression2, False
+        yield expression1, expression2, False
+        return
 
     for slot1, slot2 in zip(expression1.argument_slots, expression2.argument_slots):
         # Direct filtering
@@ -1162,16 +1186,13 @@ def get_unequal_parts_cmr_reduced(expression1: Node, expression2: Node, comparis
             continue
 
         if (slot1.edge_sequence and not slot2.edge_sequence) or (not slot1.edge_sequence and slot2.edge_sequence):
-            return expression1, expression2, False
+            yield expression1, expression2, False
 
         # Cylic modulo reduction
         state_self = CycleState(edge_sequence=list(slot1.edge_sequence))
         state_other = CycleState(edge_sequence=list(slot2.edge_sequence))
 
-        return cmr(state_self, state_other, comparison_func)
-
-    return None, None, True
-
+        yield cmr(state_self, state_other, comparison_func)
 
 def _more_general_binding(binding1: Tuple[Set, ...], binding2: Tuple[Set, ...]) -> bool:
     """ Returns if the first binding is more general than the other binding by comparing binding quantities (when comparing (A1, A2) whith (B1, B2), where B1 subset of A1 and B2 subset of A2, this is True; False otherwise) """
