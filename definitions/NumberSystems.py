@@ -12,8 +12,14 @@ from definitions.setTheory import SingleElementSet, Subsetq, EmptySet, NotEmptyS
 
 class InductiveSet(Property):
     def __init__(self, input_set):
-        instance_check_and_exception_raise(input_set, Set)
-        self.input_set = to_statement(input_set)
+        try:
+            instance_check_and_exception_raise(input_set, Set)
+        except:
+            print(f'HERE"')
+        try:
+            self.input_set = to_statement(input_set)
+        except Exception:
+            print(f'HERE')
 
     def __str__(self):
         return f"InductiveSet({self.input_set})"
@@ -24,6 +30,9 @@ class InductiveSet(Property):
         x_set = SingleElementSet(x).generate
         return Statement(Relation.EQUAL, to_statement(x), to_statement(x_set))
 
+    @classmethod
+    def get_example_input(cls):
+        return (Set(), )
 
 class NaturalNumbers(DefinitionGenerator):
     """ We define the natural numbers as the smallest inductive set """
@@ -45,6 +54,10 @@ class NaturalNumbers(DefinitionGenerator):
             _GENERATOR_OBJECTS[(type(self), ())] = Node(natural_numbers)
             return Node(natural_numbers)
 
+    @classmethod
+    def get_example_input(cls):
+        return ()
+
 class Zero(DefinitionGenerator):
     """ 0:=emtpy_set """
     def __init__(self):
@@ -62,6 +75,9 @@ class Zero(DefinitionGenerator):
             _GENERATOR_OBJECTS[(type(self), ())] = Node(zero)
             return Node(zero)
 
+    @classmethod
+    def get_example_input(cls):
+        return ()
 
 def _in_natural_numbers(k):
     if not unpack(k).variable or not unpack(k).subset_of(unpack(NaturalNumbers().generate)):
@@ -99,6 +115,13 @@ class SuccessorFunction(OperationDefinitionGenerator):
 
         return Statement(succ)
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any natural number
+        """
+        N = NaturalNumbers().generate.math_object
+        return (Set(binding_quantity=(N, ), nested_depth=0), )
 
 # TODO: Implement peano-strucutre?
 
@@ -138,11 +161,18 @@ class _OperationNat(DefinitionGenerator):
     def generate(self) -> Node:
         return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any natural number a
+        any natural number b
+        """
+        N = NaturalNumbers().generate.math_object
+        return Set(binding_quantity=(N, ), nested_depth=0), Set(binding_quantity=(N, ), nested_depth=0)
 
 class AddNat(_OperationNat):
     def __init__(self, a, b):
         super().__init__(a, b, '+_N')
-
 
 class SubNat(_OperationNat):
     def __init__(self, a, b):
@@ -157,18 +187,14 @@ class MultiplyNat(_OperationNat):
 # TODO: Maybe put this to be an order?
 class NatLeq(Property):
     """ Define n <= m """
-    def __init__(self, natural_numbers, n, m):
-        if not isinstance(natural_numbers, NaturalNumbers):
-            raise Exception(f"Natural numbers must be of instanstance Natural numbers")
-        self.nat = natural_numbers
-
+    def __init__(self, n, m):
         instance_check_and_exception_raise(n, Set)
         self.n = n
-        _in_natural_numbers(n, natural_numbers)
+        _in_natural_numbers(n)
 
         instance_check_and_exception_raise(m, Set)
         self.m = m
-        _in_natural_numbers(m, natural_numbers)
+        _in_natural_numbers(m)
 
     def __str__(self):
         return f"{self.n}<={self.m}"
@@ -177,6 +203,13 @@ class NatLeq(Property):
         """ n <= m <=> n subsetq m """
         return Subsetq(self.n, self.m).definition()
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any natural number
+        any natural number
+        """
+        return Set(binding_quantity=(NaturalNumbers().generate.math_object, ), nested_depth=0), Set(binding_quantity=(NaturalNumbers().generate.math_object, ), nested_depth=0)
 
 class Integers(DefinitionGenerator):
     """ We define the integers as a quotient over equivalence class (a, b) ~ (c, d) <=> a + d = b + c """
@@ -197,9 +230,31 @@ class Integers(DefinitionGenerator):
 
         return QuotientSet(equiv_relation).generate
 
+    @cached_property
+    def get_example_input(cls):
+        return ()
+
 class Rationals(DefinitionGenerator):
     """ We similarly define the rationals over the quotient of (a, b) ~ (c, d) <=> ad = bc """
+    def __init__(self):
+        pass
 
+    def __str__(self):
+        return 'ℚ'
+
+    @cached_property
+    def generate(self) -> Node:
+        # TODO: Implement this defintionwise
+        try:
+            return _GENERATOR_OBJECTS[(type(self), ())]
+        except KeyError:
+            q = Node(Set(association='ℚ'))
+            _GENERATOR_OBJECTS[(type(self), ())] = q
+            return q
+
+    @cached_property
+    def get_example_input(cls):
+        return ()
 
 class Reals(DefinitionGenerator):
     def __init__(self):
@@ -217,6 +272,10 @@ class Reals(DefinitionGenerator):
             r = Node(Set(association='ℝ'))
             _GENERATOR_OBJECTS[(type(self), ())] = r
             return r
+
+    @cached_property
+    def get_example_input(cls):
+        return ()
 
 
 class Add(OperationDefinitionGenerator):
@@ -250,6 +309,14 @@ class Add(OperationDefinitionGenerator):
     def generate(self) -> Node:
         return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
 
+    @cached_property
+    def get_example_input(cls):
+        """
+        any real
+        any real
+        """
+        reals = Reals().generate.math_object
+        return Set(binding_quantity=(reals, ), nested_depth=0), Set(binding_quantity=(reals, ), nested_depth=0)
 
 class Multiply(OperationDefinitionGenerator):
     def __init__(self, a, b):
@@ -281,6 +348,19 @@ class Multiply(OperationDefinitionGenerator):
     def generate(self) -> Node:
         return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
 
+    @cached_property
+    def get_example_input(cls):
+        """
+        any real
+        any real
+        """
+        reals = Reals().generate.math_object
+        return Set(binding_quantity=(reals,), nested_depth=0), Set(binding_quantity=(reals,), nested_depth=0)
+
 
 _OPERATION_DEFINITIONS: Dict[Tuple[type, Tuple[Set, ...]], Function] = {}
 _GENERATOR_OBJECTS: Dict[Tuple[type, Tuple[Set, ...]], Node] = {}
+CLASS_TYPES: set[type] = {InductiveSet, NaturalNumbers, Zero, SuccessorFunction, AddNat, SubNat, MultiplyNat, NatLeq, Integers, Rationals, Reals, Add, Multiply}
+PROPERTIES: set[type[Property]] = {t for t in CLASS_TYPES if issubclass(t, Property)}
+GENERATORS: set[type] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}
+

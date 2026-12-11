@@ -1,6 +1,6 @@
 from functools import cached_property
 from typing import Tuple, overload, Dict
-from Statement import Statement, LogicalOperation, Relation, Property
+from Statement import Statement, LogicalOperation, Relation, Property, MetaObject
 from MObject import Set, Quantor, Function, Object
 from ExpressionTree import Node
 from definitions.properties import instance_check_and_exception_raise, to_statement, \
@@ -49,6 +49,14 @@ class ConditionedSet(DefinitionGenerator):
         NODE_DEFINITIONS[self.output_set] = statement
         return self.output_set
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set
+        any condition
+        """
+        return Set(), MetaObject(Statement)
+
 
 class SingleElementSet(DefinitionGenerator):
     """ A set only contataing one given element """
@@ -64,6 +72,13 @@ class SingleElementSet(DefinitionGenerator):
         """ y in {x} <=> y = x """
         y = Set(binding_quantity=unpack(self.element).binding_quantity, quantor=Quantor.FORALL, association='#0')
         return ConditionedSet(unpack(self.element).powerSet, Statement(Relation.EQUAL, to_statement(y), self.element)).generate
+
+    @classmethod
+    def get_example_input(cls) -> Tuple:
+        """
+        any element
+        """
+        return (Set(binding_quantity=(Set(), )), )
 
 
 class Subsetq(Property):
@@ -84,6 +99,14 @@ class Subsetq(Property):
                          Statement(Relation.ELEMENTOF, to_statement(x), self.set_a),
                          Statement(Relation.ELEMENTOF, to_statement(x), self.set_b))
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set A
+        any set B
+        """
+        return Set(), Set()
+
 class SetEqual(Property):
     def __init__(self, set_a, set_b):
         instance_check_and_exception_raise(set_a, Set)
@@ -101,6 +124,14 @@ class SetEqual(Property):
         return Statement(LogicalOperation.DOUBLEARROW,
                         Statement(Relation.ELEMENTOF, x, self.set_a),
                         Statement(Relation.ELEMENTOF, x, self.set_b))
+
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set A
+        any set B
+        """
+        return Set(), Set()
 
 
 class EmptySet(DefinitionGenerator):
@@ -120,6 +151,10 @@ class EmptySet(DefinitionGenerator):
         NODE_DEFINITIONS[res] = Statement(Relation.NOTELEMENTOF, to_statement(x), to_statement(empty_set))
         return res
 
+    @classmethod
+    def get_example_input(cls):
+        return ()
+
 
 class NotEmptySet(Property):
     def __init__(self, input_set):
@@ -133,8 +168,14 @@ class NotEmptySet(Property):
         """ exists x in X : x in X"""
         return Statement(Relation.ELEMENTOF, to_statement(Set(binding_quantity=(unpack(self.input_set), ), quantor=Quantor.EXISTS, nested_depth=0)), self.input_set)
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set
+        """
+        return (Set(), )
 
-class SetOperation(OperationDefinitionGenerator):
+class _SetOperation(OperationDefinitionGenerator):
     """ Helper type class to generate set operations: Union, Intersection, etc."""
     def __init__(self, set_a, set_b, symbol: str, condition: Statement):
         instance_check_and_exception_raise(set_a, Set)
@@ -172,8 +213,16 @@ class SetOperation(OperationDefinitionGenerator):
         _ = ConditionedSet(unpack(self.set_a).super_set, self._condition, application).generate
         return application
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set A
+        any set B
+        """
+        return Set(), Set()
 
-class SetUnion(SetOperation):
+
+class SetUnion(_SetOperation):
     def __init__(self, set_a, set_b):
         x = to_statement(Set(binding_quantity=(unpack(set_a), ), quantor=Quantor.FORALL, association='#0'))
         condition = Statement(LogicalOperation.OR,
@@ -181,7 +230,7 @@ class SetUnion(SetOperation):
                               Statement(Relation.ELEMENTOF, x, to_statement(set_b)))
         super().__init__(set_a, set_b, '∪', condition)
 
-class SetIntersection(SetOperation):
+class SetIntersection(_SetOperation):
     def __init__(self, set_a, set_b):
         x = to_statement(Set(binding_quantity=(unpack(set_a),), quantor=Quantor.FORALL, association='#0'))
         condition = Statement(LogicalOperation.OR,
@@ -190,7 +239,7 @@ class SetIntersection(SetOperation):
         super().__init__(set_a, set_b, '∩', condition)
 
 
-class SetDifference(SetOperation):
+class SetDifference(_SetOperation):
     def __init__(self, set_a, set_b):
         x = to_statement(Set(binding_quantity=(unpack(set_a),), quantor=Quantor.FORALL, association='#0'))
         condition = Statement(LogicalOperation.AND,
@@ -199,7 +248,7 @@ class SetDifference(SetOperation):
         super().__init__(set_a, set_b, '\\', condition)
 
 
-class SetSymmetricDifference(SetOperation):
+class SetSymmetricDifference(_SetOperation):
     def __init__(self, set_a, set_b):
         x = to_statement(Set(binding_quantity=(unpack(set_a),), quantor=Quantor.FORALL, association='#0'))
         condition = Statement(LogicalOperation.OR,
@@ -236,16 +285,26 @@ class SetCompliment(OperationDefinitionGenerator):
     def generate(self) -> Node:
         return SetDifference(self.super_set, self.input_set).generate
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set A
+        any superset of A
+        """
+        super_set = Set()
+        A = Set(binding_quantity=(super_set, ))
+        return A, super_set
+
 
 class SetFamily(OperationDefinitionGenerator):
     """ The image of a generator_function over an index set """
     def __init__(self, index_set, generator_function):
         instance_check_and_exception_raise(index_set, Set)
-        self.index_set = to_statement(Set)
+        self.index_set = to_statement(index_set)
 
         instance_check_and_exception_raise(generator_function, Function)
         self.generator_function = to_statement(generator_function)
-        # Here we know that the generator_function's node object must be a node
+        # Here we know that the generator_function's node object must be a function
         if not self.generator_function.node_function.node_object.domain == unpack(index_set):
             raise Exception(f"Generator function does not take index set as input")
 
@@ -254,18 +313,32 @@ class SetFamily(OperationDefinitionGenerator):
 
     def __getitem__(self, index):
         # TODO: Check if item is an instance of the index set
-        return self.generator_function(index)
+        index_unpacked = unpack(index)
+        if not isinstance(index_unpacked, Set) or not index_unpacked.variable or not index_unpacked.subset_of(unpack(self.index_set)):
+            raise Exception(f"Index {index} is not in index set {self.index_set}")
+        return self.generator_function.insert_argument(index)
 
     @cached_property
     def operation(self) -> Function:
         return Function(binding_quantity=(get_domain(self.generator_function), get_codomain(self.generator_function)), association='SetFamily')
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         # TODO: Needs fixing all of set families
         """ generator_function(index_set) """
         application = Node(self.operation).insert_argument(self.index_set)
-        return application, to_statement()
+        return application
+
+    @classmethod
+    def get_example_input(cls):
+        """
+        any index set
+        any function from that index set to another power set
+        """
+        index_set = Set()
+        X = Set()
+        f = Function(binding_quantity=(index_set, X.powerSet))
+        return index_set, f
 
 
 class SetFamilyUnion(DefinitionGenerator):
@@ -282,41 +355,38 @@ class SetFamilyUnion(DefinitionGenerator):
         if y is None:
             if not isinstance(x, SetFamily):
                 raise Exception("Expected either a SetFamily or an index set and gnerator function")
-            self.index_set = x.index_set
-            self.generator_function = x.generator_function
-
-        instance_check_and_exception_raise(x, Set)
-        self.index_set = to_statement(Set)
-
-        instance_check_and_exception_raise(y, Function)
-        self.generator_function = to_statement(y)
-        # Here we know that the generator_function's node object must be a node
-        if not self.generator_function.node_function.node_object.domain == unpack(x):
-            raise Exception(f"Generator function does not take index set as input")
+            self.set_family = x
+        else:
+            self.set_family = SetFamily(x, y)
 
     def __repr__(self):
-        return "U_{" + f"i \in {self.index_set}" + "}(" + f"{self.generator_function}(i))"
+        return "U_{" + f"i in {self.set_family.index_set}" + "}(" + f"{self.set_family.generator_function}(i))"
 
     def __str__(self):
-        return "U_{" + f"i \in {self.index_set}" + "}(" + f"{self.generator_function}(i))"
+        return "U_{" + f"i in {self.set_family.index_set}" + "}(" + f"{self.set_family.generator_function}(i))"
 
     @cached_property
-    def generate(self) -> Tuple[Node, Statement]:
+    def generate(self) -> Node:
         """ {x | exists i in index_set: x in generator_function(i)} """
-        # TODO: From codomain don't use powerset but element of powerset
-        x = to_statement(Set(binding_quantity=(get_codomain(self.generator_function), ), quantor=Quantor.FORALL, association='#0'))
-        return ConditionedSet(get_codomain(self.generator_function),
+        x = to_statement(Set(binding_quantity=(get_codomain(self.set_family.generator_function), ), quantor=Quantor.FORALL, association='#0'))
+        return ConditionedSet(get_codomain(self.set_family.generator_function),
                               Statement(Relation.ELEMENTOF, x,
-                                                        Statement(self.generator_function.node_function.insert_argument(Set(binding_quantity=(self.index_set, ), quantor=Quantor.EXISTS, nested_depth=0))))
+                                                        Statement(self.set_family.generator_function.node_function.insert_argument(Set(binding_quantity=(unpack(self.set_family.index_set), ), quantor=Quantor.EXISTS, nested_depth=0))))
                               ).generate
+
+    @classmethod
+    def get_example_input(cls):
+        return (SetFamily(*SetFamily.get_example_input()), )
 
 
 class SetFamilyIntersection(DefinitionGenerator):
     """ The set of elements that are included in all sets of SetFamily """
     @overload
-    def __init__(self, x: SetFamily) -> None: ...
+    def __init__(self, x: SetFamily) -> None:
+        ...
     @overload
-    def __init__(self, x, y) -> None: ...
+    def __init__(self, x, y) -> None:
+        ...
     def __init__(self, x, y=None):
         """
         x: Either an instance of a SetFamily or an index set
@@ -325,31 +395,29 @@ class SetFamilyIntersection(DefinitionGenerator):
         if y is None:
             if not isinstance(x, SetFamily):
                 raise Exception("Expected either a SetFamily or an index set and gnerator function")
-            self.index_set = x.index_set
-            self.generator_function = x.generator_function
-
-        instance_check_and_exception_raise(x, Set)
-        self.index_set = to_statement(Set)
-
-        instance_check_and_exception_raise(y, Function)
-        self.generator_function = to_statement(y)
-        # Here we know that the generator_function's node object must be a node
-        if not self.generator_function.node_function.node_object.domain == unpack(x):
-            raise Exception(f"Generator function does not take index set as input")
+            self.set_family = x
+        else:
+            self.set_family = SetFamily(x, y)
 
     def __str__(self):
-        return "∩_{" + f"i \in {self.index_set}" + "}(" + f"{self.generator_function}(i))"
+        return "∩_{" + f"i in {self.set_family.index_set}" + "}(" + f"{self.set_family.generator_function}(i))"
 
     @cached_property
-    def generate(self) -> Tuple[Object, Statement]:
+    def generate(self) -> Node:
         """ {x | forall i in index_set: x in generator_function(i)} """
-        # TODO: From codomain don't use powerset but element of powerset
-        x = to_statement(Set(binding_quantity=(get_codomain(self.generator_function), ), quantor=Quantor.FORALL, association='#0'))
-        return ConditionedSet(get_codomain(self.generator_function),
+        x = to_statement(
+            Set(binding_quantity=(get_codomain(self.set_family.generator_function),), quantor=Quantor.FORALL,
+                association='#0'))
+        return ConditionedSet(get_codomain(self.set_family.generator_function),
                               Statement(Relation.ELEMENTOF, x,
-                                                        self.generator_function(Set(binding_quantity=(self.index_set, ), quantor=Quantor.FORALL, nested_depth=0)))
+                                        Statement(self.set_family.generator_function.node_function.insert_argument(
+                                            Set(binding_quantity=(unpack(self.set_family.index_set),), quantor=Quantor.FORALL,
+                                                nested_depth=0))))
                               ).generate
 
+    @classmethod
+    def get_example_input(cls):
+        return (SetFamily(*SetFamily.get_example_input()), )
 
 class Disjunct(Property):
     def __init__(self, setA, setB):
@@ -363,18 +431,22 @@ class Disjunct(Property):
 
     def definition(self) -> Statement:
         """ disjucnt(A, B) <=> x in A => x not in B """
-        x = Statement(Node(Set(binding_quantity=(self.A, ), quantor=Quantor.FORALL)))
+        x = Statement(Node(Set(binding_quantity=(unpack(self.A), ), quantor=Quantor.FORALL)))
         return Statement(LogicalOperation.IMPLIES,
                          Statement(Relation.ELEMENTOF, x, self.A),
                          Statement(Relation.NOTELEMENTOF, x, self.B))
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set A
+        any set B
+        """
+        return Set(), Set()
+
 
 class Partition(Property):
     """ A non-empty family of sets that are pairwise disjunkt of the input set such that the union is X """
-    @overload
-    def __init__(self, input_set, x: SetFamily) -> None: ...
-    @overload
-    def __init__(self, input_set, x, y) -> None: ...
     def __init__(self, input_set, x, y=None):
         """
         input_set: the set that the family is a partition of
@@ -388,14 +460,15 @@ class Partition(Property):
             if not isinstance(x, SetFamily):
                 raise Exception("Expected either a SetFamily or index set and generator function")
             self.set_family = x
-
-        self.set_family = SetFamily(x, y)
+        else:
+            self.set_family = SetFamily(x, y)
 
     def __str__(self):
         return f"Partion of {self.input_set}"
 
     def definition(self) -> Statement:
-        non_empty = to_statement(EmptySet().generate)
+        non_empty = Statement(Relation.NEQUAL, self.set_family.generator_function.insert_argument(Set(binding_quantity=(get_domain(self.set_family.generator_function), ), nested_depth=0, quantor=Quantor.FORALL)), Statement(EmptySet().generate))
+
 
         i, j = Set(binding_quantity=(unpack(self.set_family.index_set), ), quantor=Quantor.FORALL, nested_depth=0), Set(binding_quantity=(unpack(self.set_family.index_set), ), quantor=Quantor.FORALL, nested_depth=0)
         pairwise_disjunct = Statement(LogicalOperation.IMPLIES,
@@ -411,6 +484,15 @@ class Partition(Property):
                                    non_empty, pairwise_disjunct),
                          union_equals_input_set)
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set X
+        any set family of P(X)
+        """
+        set_family = SetFamily(*SetFamily.get_example_input())
+        X = set_family.generator_function.node_function.math_object.codomain
+        return X, set_family
 
 class PreimageSet(OperationDefinitionGenerator):
     """ The preimeage set of a function is the set of elements in the domain that when mapped by f lie in the input_set"""
@@ -450,5 +532,19 @@ class PreimageSet(OperationDefinitionGenerator):
         _ = ConditionedSet(get_domain(self.function), condition, res).generate
         return res
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set Y
+        any set function X->Y
+        """
+        X, Y = Set(), Set()
+        f = Function(binding_quantity=(X, Y))
+        input_set = Set(binding_quantity=(Y, ))
+        return input_set, f
+
 
 _OPERATION_DEFINITIONS: Dict[Tuple[type, Tuple[Set, ...]], Function] = {}
+CLASS_TYPES: set[type] = {ConditionedSet, SingleElementSet, Subsetq, SetEqual, EmptySet, NotEmptySet, SetUnion, SetIntersection, SetDifference, SetSymmetricDifference, SetCompliment, SetFamily, SetFamilyUnion, SetFamilyIntersection, Disjunct, Partition, PreimageSet}
+PROPERTIES: set[type[Property]] = {t for t in CLASS_TYPES if issubclass(t, Property)}
+GENERATORS: set[type] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}

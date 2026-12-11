@@ -1,7 +1,8 @@
 from Statement import Statement, LogicalOperation, Relation, Property
 from MObject import Set, Quantor, Function, Object
 from definitions.NumberSystems import Reals, Zero, Add, NaturalNumbers, Multiply
-from definitions.properties import instance_check_and_exception_raise, to_statement, unpack, get_codomain, get_domain, build_and_combined_statement
+from definitions.properties import instance_check_and_exception_raise, to_statement, unpack, get_codomain, get_domain, \
+    build_and_combined_statement, DefinitionGenerator
 
 
 class MetricSpace(Property):
@@ -38,6 +39,16 @@ class MetricSpace(Property):
         condition3 = Statement(Relation.LEQ, dxz, Statement(Add(dxy, dyz).generate))
 
         return build_and_combined_statement(condition1, condition2, condition3)
+
+    @classmethod
+    def get_example_input(cls):
+        """
+        space: any set
+        metric: function from (set x set) -> reals
+        """
+        X = Set()
+        d = Function(binding_quantity=(Set(binding_quantity=(X, X)), Reals().generate.math_object))
+        return X, d
 
 
 class ConvergentSequence(Property):
@@ -78,7 +89,19 @@ class ConvergentSequence(Property):
         xn = self.sequence_function.node_function.insert_argument(n)
         dxnx = self.metric_space.metric.node_function.insert_argument(xn, unpack(self.convergence_point))
 
-        return Statement(LogicalOperation.IMPLIES, Statement(Relation.GEQ, to_statement(n), to_statement(N)), Statement(Relation.LE, dxnx, e))
+        return Statement(LogicalOperation.IMPLIES, Statement(Relation.GEQ, to_statement(n), to_statement(N)), Statement(Relation.LE, Statement(dxnx), e))
+
+    @classmethod
+    def get_example_input(cls):
+        """
+        sequence_function: any function from N -> X
+        convergence_point: point in X
+        space: any metric space (set X)
+        """
+        space, metric = MetricSpace.get_example_input()
+        seq_function = Function(binding_quantity=(NaturalNumbers().generate.math_object, space))
+        convergence_point = Set(binding_quantity=(space, ), nested_depth=0)
+        return seq_function, convergence_point, MetricSpace(space, metric)
 
 
 class CauchySequence(Property):
@@ -118,6 +141,16 @@ class CauchySequence(Property):
         lhs = Statement(LogicalOperation.AND, Statement(Relation.GEQ, to_statement(n), to_statement(N)), Statement(Relation.GEQ, to_statement(m), to_statement(N)))
         return Statement(LogicalOperation.IMPLIES, lhs, Statement(Relation.LEQ, Statement(dxnx), e))
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        sequence_function: any function from N -> X
+        space: any metric space (set X)
+        """
+        space, metric = MetricSpace.get_example_input()
+        seq_function = Function(binding_quantity=(NaturalNumbers().generate.math_object, space))
+        return seq_function, MetricSpace(space, metric)
+
 
 class CompleteMetricSpace(Property):
     def __init__(self, space, metric = None):
@@ -138,6 +171,13 @@ class CompleteMetricSpace(Property):
         xn = Function(binding_quantity=(unpack(NaturalNumbers().generate), unpack(self.metric_space.space)), quantor=Quantor.FORALL)
         x = Set(binding_quantity=(unpack(self.metric_space.space), ), quantor=Quantor.EXISTS, nested_depth=0)
         return Statement(LogicalOperation.IMPLIES, Statement(CauchySequence(xn, self.metric_space)), Statement(ConvergentSequence(xn, x, self.metric_space)))
+
+    @classmethod
+    def get_example_input(cls):
+        """
+        any metric space
+        """
+        return (MetricSpace(*MetricSpace.get_example_input()), )
 
 
 class Fixpoint(Property):
@@ -160,6 +200,17 @@ class Fixpoint(Property):
     def definition(self) -> Statement:
         """ f(x) = x """
         return Statement(Relation.EQUAL, Statement(self.function.node_function.insert_argument(unpack(self.point))), self.point)
+
+    @classmethod
+    def get_example_input(cls):
+        """
+        any function X->X
+        any point in X
+        """
+        X = Set()
+        f = Function(binding_quantity=(X, X))
+        x = Set(binding_quantity=(X, ), nested_depth=0)
+        return f, x
 
 
 class Contraction(Property):
@@ -195,6 +246,15 @@ class Contraction(Property):
         dx1x2 = self.metric_space.metric.insert_argument(x1, x2)
         return Statement(Relation.LEQ, dfx1fx2, Statement(Multiply(q, dx1x2).generate))
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        any function (X -> X)
+        metic space on X
+        """
+        space, metric = MetricSpace.get_example_input()
+        f = Function(binding_quantity=(space, space))
+        return f, MetricSpace(space, metric)
 
 class ExistanceTheorem(Property):
     """ If f is a contraction on (X, d), then there exsits a fixpoint x* in X of f """
@@ -223,3 +283,8 @@ class ExistanceTheorem(Property):
         """ there exists x such that f(x)=x """
         x = Set(binding_quantity=(unpack(self.metric_space.space), ), nested_depth=0, quantor=Quantor.EXISTS)
         return Statement(Fixpoint(self.function, x))
+
+
+CLASS_TYPES: set[type] = {MetricSpace, ConvergentSequence, CauchySequence, CompleteMetricSpace, Fixpoint, Contraction}
+PROPERTIES: set[type[Property]] = {t for t in CLASS_TYPES if issubclass(t, Property)}
+GENERATORS: set[type] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}

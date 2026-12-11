@@ -24,6 +24,12 @@ class Topology(Property):
         self.X = to_statement(X)
 
         instance_check_and_exception_raise(tau, Set)
+        try:
+            to_statement(tau)
+        except Exception:
+
+            n = Node(tau)
+            Statement(n)
         self.tau = to_statement(tau)
 
         # Either tau is the direct power set of X
@@ -61,6 +67,16 @@ class Topology(Property):
 
         return build_and_combined_statement(cond2, cond3, cond7) #cond4, cond5, cond6, cond7)
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        X
+        powerSet of X
+        """
+        X = Set()
+        power_set = X.powerSet
+        return X, Set(binding_quantity=(power_set, ))
+
 
 class Finer(Property):
     """ tau1 is finer than tau2 if tau2 subsetq tau1 """
@@ -74,6 +90,16 @@ class Finer(Property):
     def definition(self) -> Statement:
         return Subsetq(self.topology2.tau, self.topology1.tau).definition()
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        X
+        subset of P(X)
+        subset of P(X)
+        """
+        X = Set()
+        pX = X.powerSet
+        return X, Set(binding_quantity=(pX, )), Set(binding_quantity=(pX, ))
 
 class Coarser(Property):
     """ tau1 is coarser than tau2 if tau1 subsetq tau2 """
@@ -88,8 +114,18 @@ class Coarser(Property):
     def definition(self) -> Statement:
         return Subsetq(self.topology1.tau, self.topology2.tau).definition()
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        X
+        subset of P(X)
+        subset of P(X)
+        """
+        X = Set()
+        pX = X.powerSet
+        return X, Set(binding_quantity=(pX,)), Set(binding_quantity=(pX,))
 
-class SetPropertyInTopology(Property):
+class _SetPropertyInTopology(Property):
     def __init__(self, x, y, z=None):
         """
         Either (set in X, X, tau)
@@ -114,8 +150,17 @@ class SetPropertyInTopology(Property):
     def definition(self) -> Statement:
         pass
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        X
+        Topology on X
+        """
+        top = Topology(*Topology.get_example_input())
+        X = top.X.node_function.math_object
+        return X, top
 
-class OpenSet(SetPropertyInTopology):
+class OpenSet(_SetPropertyInTopology):
     """ A Set U subsetq X is open if U in \tau for (X, \tau) """
     def __str__(self):
         return f'OpenSet({self.U} on {self.topology})'
@@ -124,8 +169,8 @@ class OpenSet(SetPropertyInTopology):
         return Statement(Relation.ELEMENTOF, self.U, self.topology.tau)
 
 
-class ClosedSet(SetPropertyInTopology):
-    """ A Set U subsetq X is closed if X \ U in \tau for (X, \tau) """
+class ClosedSet(_SetPropertyInTopology):
+    """ A Set U subsetq X is closed if X \\ U in tau for (X, tau) """
     def __str__(self):
         return f'ClosedSet({self.U} on {self.topology})'
 
@@ -134,7 +179,7 @@ class ClosedSet(SetPropertyInTopology):
         return Statement(Relation.ELEMENTOF, Statement(compliment_set), self.topology.tau)
 
 
-class PointSetProperty(Property):
+class _PointSetProperty(Property):
     def __init__(self, x, y, z, w=None):
         """
         Either (set in X, element of X, X, tau)
@@ -151,11 +196,11 @@ class PointSetProperty(Property):
         else:
             self.topology = Topology(z, w)
 
-        if not unpack(x).subset_of(self.topology.X):
+        if not unpack(x).subset_of(unpack(self.topology.X)):
             raise Exception(f"{x} is not a subset of {self.topology.X}")
 
         if unpack(y).nested_depth != 0 or not unpack(y).subset_of(unpack(self.topology.X)):
-            raise Exception(f"{y} is not an elemnent of {self.topology.X}")
+            raise Exception(f"{y} is not an element of {self.topology.X}")
 
     @abstractmethod
     def __str__(self):
@@ -165,17 +210,28 @@ class PointSetProperty(Property):
     def definition(self) -> Statement:
         pass
 
-class Neighbourhood(PointSetProperty):
+    @classmethod
+    def get_example_input(cls):
+        """
+        subset of X
+        element of X
+        Topology on X
+        """
+        top = Topology(*Topology.get_example_input())
+        X = top.X.node_function.math_object
+        return Set(binding_quantity=(X, )), Set(binding_quantity=(X, ), nested_depth=0), top
+
+class Neighbourhood(_PointSetProperty):
     """ A set N subsetq X is a neighbourhood of x in X if there exists an open set U, such that x in U subset N """
     def __str__(self):
         return f'Neighbourhood({self.U} of {self.x} on {self.topology})'
 
     def definition(self) -> Statement:
         set_U = Set(binding_quantity=(unpack(self.topology.X), ), quantor=Quantor.EXISTS)
-        return _build_and_combined_statement(Statement(Relation.ELEMENTOF, self.x, to_statement(set_U)), OpenSet(set_U, self.topology), Subsetq(set_U, self.U))
+        return build_and_combined_statement(Statement(Relation.ELEMENTOF, self.x, to_statement(set_U)), OpenSet(set_U, self.topology), Subsetq(set_U, self.U))
 
 
-class OpenNeighbourhood(PointSetProperty):
+class OpenNeighbourhood(_PointSetProperty):
     """ An open neighbourhood of x is an open set U, such that x in U """
     def __str__(self):
         return f'OpenNeighbourhood({self.U} of {self.x} on {self.topology})'
@@ -222,9 +278,20 @@ class NeighbourhoodBasis(Property):
         set_B = Set(binding_quantity=(unpack(self.Bx), ), nested_depth=0, quantor=Quantor.EXISTS)
         return Statement(LogicalOperation.IMPLIES, Statement(Neighbourhood(set_W, self.x, self.topology)), Statement(Subsetq(set_B, set_W)))
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        set in powerset of X
+        element of X
+        Topology on X
+        """
+        top = Topology(*Topology.get_example_input())
+        X = top.X.node_function.math_object
+        return Set(binding_quantity=(X.powerSet,)), Set(binding_quantity=(X,), nested_depth=0), top
+
 
 # TODO: Accumulation points, isolated points, derived set
-class AccumulationPoint(PointSetProperty):
+class AccumulationPoint(_PointSetProperty):
     def __str__(self):
         return f"AccumulationPoint({self.x} of {self.U} on {self.topology})"
 
@@ -232,7 +299,7 @@ class AccumulationPoint(PointSetProperty):
         """ x element of X is an accumulation point of U subsetq X if  """
         pass
 
-class SetDefinitionInTopology(DefinitionGenerator):
+class _SetDefinitionInTopology(DefinitionGenerator):
     def __init__(self, x, y, z=None):
         """
         Either (set in X, X, tau)
@@ -258,8 +325,18 @@ class SetDefinitionInTopology(DefinitionGenerator):
     def generate(self) -> Tuple[Node, Statement]:
         pass
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        subset of X
+        Topology on X
+        """
+        top = Topology(*Topology.get_example_input())
+        X = top.X.node_function.math_object
+        return Set(binding_quantity=(X,)), top
 
-class Interior(SetDefinitionInTopology):
+
+class Interior(_SetDefinitionInTopology):
     # TODO: Check definition
     """ int(U) subsetq U: forall V in U: V subsetq int(U) """
     def __str__(self):
@@ -272,7 +349,7 @@ class Interior(SetDefinitionInTopology):
         return Node(int_U)
 
 
-class Closure(SetDefinitionInTopology):
+class Closure(_SetDefinitionInTopology):
     # TODO: Check definition
     """ U subsetq closure(U) subset X closed: forall V in X: U subsetq V and V closed => closure(U) subsetq V """
     def __str__(self):
@@ -291,8 +368,8 @@ class Closure(SetDefinitionInTopology):
         return Node(closure_U)
 
 
-class Boundary(SetDefinitionInTopology):
-    """ boundary(U) = closure(U) \ inerior(U) """
+class Boundary(_SetDefinitionInTopology):
+    """ boundary(U) = closure(U) \\ inerior(U) """
     def __str__(self):
         return f'Boundary({self.U} on {self.topology})'
 
@@ -304,25 +381,24 @@ class Boundary(SetDefinitionInTopology):
         return boundary_U
 
 
-class Dense(SetPropertyInTopology):
+class Dense(_SetPropertyInTopology):
     """ U in X is dense if closure(U) = X """
     def __str__(self):
         return f"Dense({self.U})"
 
     def definition(self) -> Statement:
-        closure_U, condition = Closure(self.U, self.topology)
-        return Statement(LogicalOperation.AND, Statement(SetEqual(closure_U, self.topology.X)), condition)
+        closure_U = Closure(self.U, self.topology).generate
+        return Statement(SetEqual(closure_U, self.topology.X))
 
 
-class NowhereDnese(SetPropertyInTopology):
+class NowhereDnese(_SetPropertyInTopology):
     """ U in X is nowhere dnese if interior(U) = {} """
     def __str__(self):
         return f"NowhereDense({self.U})"
 
     def definition(self) -> Statement:
-        interior_U, condition = Interior(self.U, self.topology)
-        # TODO: Add empty set condition here
-        return Statement(LogicalOperation.AND, Statement(SetEqual(interior_U, EmptySet().generate)), condition)
+        interior_U = Interior(self.U, self.topology).generate.math_object
+        return Statement(SetEqual(interior_U, EmptySet().generate))
 
 
 class Continous(Property):
@@ -351,6 +427,17 @@ class Continous(Property):
         preimage = PreimageSet(set_U, self.function).generate
         return Statement(LogicalOperation.IMPLIES, Statement(OpenSet(set_U, self.top2)), Statement(OpenSet(preimage, self.top1)))
 
+    @classmethod
+    def get_example_input(cls):
+        """
+        function X->Y
+        top on X
+        top on Y
+        """
+        top_X = Topology(*Topology.get_example_input())
+        top_Y = Topology(*Topology.get_example_input())
+        f = Function(binding_quantity=(top_X.X.node_function.math_object, top_Y.X.node_function.math_object))
+        return f, top_X, top_Y
 
 ''' Exmaples '''
 class DiscreteTopology(DefinitionGenerator):
@@ -367,3 +454,15 @@ class DiscreteTopology(DefinitionGenerator):
         # TODO: FIX
         tau = unpack(self.X).powerSet
         return Node(tau), Statement()
+
+    @classmethod
+    def get_example_input(cls):
+        """
+        any set
+        """
+        return (Set(), )
+
+CLASS_TYPES: set[type] = {Topology, Finer, Coarser, OpenSet, ClosedSet, Neighbourhood, OpenNeighbourhood, NeighbourhoodBasis, AccumulationPoint, Interior, Closure, Boundary, Dense, NowhereDnese, Continous, DiscreteTopology}
+PROPERTIES: set[type[Property]] = {t for t in CLASS_TYPES if issubclass(t, Property)}
+GENERATORS: set[type] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}
+
