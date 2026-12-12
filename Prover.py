@@ -6,7 +6,7 @@ from ExpressionTree import Node
 from Knuth_Bendix_Algorithm import reducde_statement_modulo_directed_axioms, \
     reducde_statement_modulo_directed_axioms_return_replacement
 from Statement import Statement, Relation, LogicalOperation, Bool, canonicalize_ac, kbo_compare, MetaObject, \
-    OPERATION_PROPERTIES, generate_ac_invariants, create_shadow_version, OperationProperties
+    OPERATION_PROPERTIES, generate_ac_invariants, create_shadow_version, OperationProperties, ReplacementTrace
 from collections import deque
 from CommonStatements import DEFINITIONS, logical_axioms, ambiguous_reduction
 
@@ -16,12 +16,20 @@ class Prove:
         self.current_statement: Union[Statement, None] = initial_state
         self.transformations: List[Statement] = []
         self.state_log: List[Statement] = [initial_state]
+        # When in the proof there is a statement that gets replaced with true, as it is valid, we add it to the proven statements list, to also be used in the future of the proof
+        self._proven_statements: List[Statement] = []
 
     def push(self, new_state: Statement, transformation: Statement):
         """ Pushes the next state and transformation information into object """
         self.current_statement = new_state
         self.state_log.append(new_state)
         self.transformations.append(transformation)
+
+    def add_proven_statement(self, statement):
+        self._proven_statements.append(statement)
+
+    def get_proven_statements(self) -> Set[Statement]:
+        return set(self._proven_statements)
 
     def __hash__(self):
         """ Since a proves history isn't important for the prover, we only have to hash the current state """
@@ -37,7 +45,7 @@ class Prove:
 class Prover:
     def __init__(self, statements: Tuple[Statement, ...] = (), initial_state: Statement | None = None, definitions: List[Tuple[Statement, Statement]] = None, axioms: List[Tuple[Statement, Statement]] = None):
         self.statements: Tuple[Statement, ...] = statements
-        self.goal_statement: Statement | None = reducde_statement_modulo_directed_axioms(initial_state, (axioms if axioms else []) + ambiguous_reduction)
+        self.goal_statement: Statement | None = logical_reduction(initial_state) # reducde_statement_modulo_directed_axioms(initial_state, (axioms if axioms else []) + ambiguous_reduction)
         self.definitions: List[Tuple[Statement, Statement]] = definitions if definitions else []
         self.axioms = axioms if axioms else []
 
@@ -78,16 +86,29 @@ class Prover:
             if state.current_statement == Statement(Bool.TRUE):
                 return (state, )
 
-            for statement in list(set(self.statements) - set(state.transformations)):
+            for _statement in list(set(self.statements) - set(state.transformations) | set(state.get_proven_statements())):
+                statement = _statement.create_shadow()
                 if print_trace: print("-" * 5 + f" {statement} " + "-" * 5)
                 # Update statespace
                 # Option 1: simplify state with statement
-                for new_statement in state.current_statement.simplify(statement.create_shadow(), Statement(Bool.TRUE), allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True):
+                for new_statement, tmp_trace in state.current_statement.simplify_return_replacement(statement, Statement(Bool.TRUE), allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True):
                     print(f'Option 1: {new_statement}')
+
                     new_statement = canonicalize_ac(new_statement)
-                    new_statement = reducde_statement_modulo_directed_axioms(new_statement, self.axioms + ambiguous_reduction)
+                    #new_statement = reducde_statement_modulo_directed_axioms(new_statement, self.axioms + ambiguous_reduction)
+                    new_statement = logical_reduction(new_statement)
+
+                    if any(leave_node == Statement(Bool.AMBIGUOUS) for leave_node in new_statement.get_leave_nodes()):
+                        continue
 
                     new_state = copy.deepcopy(state)
+                    # Since we have replaced the statement with T (as it is true) we will add this to the on the way proven statements
+                    # Reconstruct statement
+                    newly_proven = statement.combined_replace(tmp_trace.statement_replacement_as_list(), tmp_trace.node_replacement_as_list())
+                    if print_trace:
+                        print(f"Newly proven statement: {newly_proven}")
+                    new_state.add_proven_statement(newly_proven)
+
                     new_state.push(new_statement, statement)
 
                     if new_statement == Statement(Bool.TRUE):
@@ -101,7 +122,11 @@ class Prover:
                 # Option 2: simplify statement with state
                 for new_statement in statement.simplify(state.current_statement, Statement(Bool.AMBIGUOUS), allow_non_injective_mappings=False, allow_bool_val_replacement=1, allow_self_node_size_increase=True):
                     new_statement = canonicalize_ac(new_statement)
-                    new_statement = reducde_statement_modulo_directed_axioms(new_statement, self.axioms + ambiguous_reduction)
+                    #new_statement = reducde_statement_modulo_directed_axioms(new_statement, self.axioms + ambiguous_reduction)
+                    new_statement = logical_reduction(new_statement)
+
+                    if any(leave_node == Statement(Bool.AMBIGUOUS) for leave_node in new_statement.get_leave_nodes()):
+                        continue
 
                     new_state = copy.deepcopy(state)
                     new_state.push(new_statement, statement)
@@ -116,12 +141,8 @@ class Prover:
 
                 # If statement hat '=' operator, we want to try to replace the left with right and vise versa
                 if statement.node_function is Relation.EQUAL:
-                    shadow = statement.create_shadow()
-                    for new_statement in state.current_statement.simplify(shadow.child_left, shadow.child_right, allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True):
-                        new_statement = canonicalize_ac(new_statement)
-                        new_statement = reducde_statement_modulo_directed_axioms(new_statement,
-                                                                                 self.axioms + ambiguous_reduction)
-
+                    if print_trace: print(f'Try {statement.child_left}->{statement.child_right}')
+                    for new_statement, _ in replace_all_recursion_less(state.current_statement, statement.child_left, statement.child_right):
                         new_state = copy.deepcopy(state)
                         new_state.push(new_statement, statement)
 
@@ -133,11 +154,8 @@ class Prover:
                             queue.append(new_state)
                             visited.add(new_state)
 
-                    for new_statement in state.current_statement.simplify(shadow.child_right, shadow.child_left, allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True):
-                        new_statement = canonicalize_ac(new_statement)
-                        new_statement = reducde_statement_modulo_directed_axioms(new_statement,
-                                                                                 self.axioms + ambiguous_reduction)
-
+                    if print_trace: print(f'Try {statement.child_right}->{statement.child_left}')
+                    for new_statement, _ in replace_all_recursion_less(state.current_statement, statement.child_right, statement.child_left):
                         new_state = copy.deepcopy(state)
                         new_state.push(new_statement, statement)
 
@@ -145,9 +163,10 @@ class Prover:
                             return (new_state,)
 
                         if new_state not in visited:
-                            if print_trace: print(f"Add (L -> R): {new_statement}, using ({statement})")
+                            if print_trace: print(f"Add (R -> L): {new_statement}, using ({statement})")
                             queue.append(new_state)
                             visited.add(new_state)
+
 
         # Use definition unfolding
         if print_trace: print("Try definition unfolding, ", len(self.definitions))
@@ -166,6 +185,42 @@ class Prover:
                         return res
 
         return (None, )
+
+
+def replace_all_recursion_less(target_statement: Statement, s_statement: Statement, t_statement: Statement, trace: ReplacementTrace = None) -> Generator[Tuple[Statement, ReplacementTrace]]:
+    """
+    This function will yield all results of a simplification for the target_statement using s_statement = t_statement
+    It will recursively apply the simplification. It detects recursion (e.g. if y=f(x), an erro might be f(f(...f(x)))
+    This will be achieved by tracing the replacements, as soon as a by simplification created object gets replaced
+    again there is a reccursion and the simplificaiton on that branch will terminate.
+
+    target_statement: The statement on that the simplification should be performed on
+    s_statement: The source statement that builds the basis for the replacement
+    t_statement: The s_statement can be identified with the s_statement (also under replacements)
+    """
+    if trace is None:
+        trace = ReplacementTrace()
+    queue = deque([(target_statement, trace)])
+    visited = {target_statement.nameless_hash}
+
+    while queue:
+        statement, trace = queue.pop()
+
+        s_shadow, t_shadow = create_shadow_version(s_statement, t_statement)
+        for (res, updated_trace) in statement.simplify_return_replacement(s_shadow, t_shadow, allow_non_injective_mappings=False, allow_bool_val_replacement=2, allow_self_node_size_increase=True, replacement_trace=trace.copy()):
+            # If there is any key in the replacement dicts, such that it is part of a value graph, we terminate
+            if any(node in updated_trace.node_replacements.keys() for value in updated_trace.node_replacements.values() for node in value.get_all_nodes()):
+                continue
+            if any(node in updated_trace.statement_replacements.keys() for value in updated_trace.statement_replacements.values() for node in value.get_nodes()):
+                continue
+
+            # Reduce under logical axioms and AC
+            res = canonicalize_ac(res)
+            res = logical_reduction(res)
+
+            queue.append((res, updated_trace))
+            visited.add(res.nameless_hash)
+            yield res, updated_trace
 
 
 def update_relation(input_statement: Statement, to_relation: Relation) -> Statement:
@@ -304,6 +359,37 @@ def find_implicit_simplifications_from_axioms_definitions(definitions: List[Tupl
     return implicit_axioms
 
 
+def logical_reduction(statement: Statement):
+    """ Reduces a statement using logical rules """
+    # TODO: Implement further
+    if statement.node_function is LogicalOperation.AND:
+        if statement.child_left is not None and statement.child_left == Statement(Bool.TRUE):
+            if statement.child_right:
+                return logical_reduction(statement.child_right)
+            return Statement(Bool.TRUE)
+
+        if statement.child_right is not None and statement.child_right == Statement(Bool.TRUE):
+            if statement.child_left:
+                return logical_reduction(statement.child_left)
+            return Statement(Bool.TRUE)
+
+    if statement.node_function is LogicalOperation.IMPLIES:
+        if statement.child_right is not None and statement.child_right == Statement(Bool.AMBIGUOUS):
+            if statement.child_left:
+                return logical_reduction(statement.child_left)
+            return Statement(Bool.TRUE)
+
+    if statement.child_left:
+        new_child_left = logical_reduction(statement.child_left)
+    else:
+        new_child_left = statement.child_left
+    if statement.child_right:
+        new_child_right = logical_reduction(statement.child_right)
+    else:
+        new_child_right = statement.child_right
+
+    return Statement(statement.node_function, child_left=new_child_left, child_right=new_child_right)
 
 
-
+def extract_recursive_structual_equality(lhs, rhs):
+    pass
