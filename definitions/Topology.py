@@ -68,7 +68,7 @@ class Topology(Property):
         return build_and_combined_statement(cond2, cond3, cond7) #cond4, cond5, cond6, cond7)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         X
         powerSet of X
@@ -91,7 +91,7 @@ class Finer(Property):
         return Subsetq(self.topology2.tau, self.topology1.tau).definition()
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         X
         subset of P(X)
@@ -115,7 +115,7 @@ class Coarser(Property):
         return Subsetq(self.topology1.tau, self.topology2.tau).definition()
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         X
         subset of P(X)
@@ -151,14 +151,15 @@ class _SetPropertyInTopology(Property):
         pass
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         X
         Topology on X
         """
-        top = Topology(*Topology.get_example_input())
+        top_input = Topology.get_example_input()
+        top = Topology(*top_input)
         X = top.X.node_function.math_object
-        return X, top
+        return X, *top_input
 
 class OpenSet(_SetPropertyInTopology):
     """ A Set U subsetq X is open if U in \tau for (X, \tau) """
@@ -211,15 +212,16 @@ class _PointSetProperty(Property):
         pass
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         subset of X
         element of X
         Topology on X
         """
-        top = Topology(*Topology.get_example_input())
+        top_input = Topology.get_example_input()
+        top = Topology(*top_input)
         X = top.X.node_function.math_object
-        return Set(binding_quantity=(X, )), Set(binding_quantity=(X, ), nested_depth=0), top
+        return Set(binding_quantity=(X, )), Set(binding_quantity=(X, ), nested_depth=0), *top_input
 
 class Neighbourhood(_PointSetProperty):
     """ A set N subsetq X is a neighbourhood of x in X if there exists an open set U, such that x in U subset N """
@@ -279,15 +281,16 @@ class NeighbourhoodBasis(Property):
         return Statement(LogicalOperation.IMPLIES, Statement(Neighbourhood(set_W, self.x, self.topology)), Statement(Subsetq(set_B, set_W)))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         set in powerset of X
         element of X
         Topology on X
         """
-        top = Topology(*Topology.get_example_input())
+        top_input = Topology.get_example_input()
+        top = Topology(*top_input)
         X = top.X.node_function.math_object
-        return Set(binding_quantity=(X.powerSet,)), Set(binding_quantity=(X,), nested_depth=0), top
+        return Set(binding_quantity=(X.powerSet,)), Set(binding_quantity=(X,), nested_depth=0), *top_input
 
 
 # TODO: Accumulation points, isolated points, derived set
@@ -326,14 +329,15 @@ class _SetDefinitionInTopology(DefinitionGenerator):
         pass
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         subset of X
         Topology on X
         """
-        top = Topology(*Topology.get_example_input())
+        top_input = Topology.get_example_input()
+        top = Topology(*top_input)
         X = top.X.node_function.math_object
-        return Set(binding_quantity=(X,)), top
+        return Set(binding_quantity=(X,)), *top_input
 
 
 class Interior(_SetDefinitionInTopology):
@@ -402,21 +406,32 @@ class NowhereDnese(_SetPropertyInTopology):
 
 
 class Continous(Property):
-    def __init__(self, function, topology1: Topology, topology2: Topology):
-        instance_check_and_exception_raise(function, Function)
-        self.function = to_statement(function)
+    def __init__(self, x, y, z, v=None, w=None):
+        """
+        Either: y, z topologies
+        Or: (y, z) topology & (v, w) topology
+        """
+        instance_check_and_exception_raise(x, Function)
+        self.function = to_statement(x)
 
-        if not isinstance(topology1, Topology):
-            raise Exception(f"{topology1} must be a topology")
-        if not isinstance(topology2, Topology):
-            raise Exception(f"{topology2} must be a topology")
-        self.top1 = topology1
-        self.top2 = topology2
+        if not w:
+            if v is not None:
+                raise Exception(f"Can't leave out exactly one argument, when creating a continous function")
 
-        if not unpack(function).binding_quantity[0].subset_of(unpack(topology1.X)):
-            raise Exception(f"{function} does not map from {topology1.X}")
-        if not unpack(function).binding_quantity[1].subset_of(unpack(topology2.X)):
-            raise Exception(f"{function} does not map to {topology2.X}")
+            if not isinstance(y, Topology):
+                raise Exception(f"{y} must be a topology")
+            if not isinstance(z, Topology):
+                raise Exception(f"{z} must be a topology")
+            self.top1 = y
+            self.top2 = z
+        else:
+            self.top1 = Topology(y, z)
+            self.top2 = Topology(v, w)
+
+        if not unpack(x).binding_quantity[0].subset_of(unpack(self.top1.X)):
+            raise Exception(f"{x} does not map from {self.top1.X}")
+        if not unpack(x).binding_quantity[1].subset_of(unpack(self.top2.X)):
+            raise Exception(f"{x} does not map to {self.top2.X}")
 
     def __str__(self):
         return f'Continous({self.function} on {self.top1}, {self.top2})'
@@ -428,16 +443,18 @@ class Continous(Property):
         return Statement(LogicalOperation.IMPLIES, Statement(OpenSet(set_U, self.top2)), Statement(OpenSet(preimage, self.top1)))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         function X->Y
         top on X
         top on Y
         """
-        top_X = Topology(*Topology.get_example_input())
-        top_Y = Topology(*Topology.get_example_input())
+        top_X_input = Topology.get_example_input()
+        top_Y_input = Topology.get_example_input()
+        top_X = Topology(*top_X_input)
+        top_Y = Topology(*top_Y_input)
         f = Function(binding_quantity=(top_X.X.node_function.math_object, top_Y.X.node_function.math_object))
-        return f, top_X, top_Y
+        return f, *top_X_input, *top_Y_input
 
 ''' Exmaples '''
 class DiscreteTopology(DefinitionGenerator):
@@ -456,7 +473,7 @@ class DiscreteTopology(DefinitionGenerator):
         return Node(tau), Statement()
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set
         """
@@ -464,5 +481,5 @@ class DiscreteTopology(DefinitionGenerator):
 
 CLASS_TYPES: set[type] = {Topology, Finer, Coarser, OpenSet, ClosedSet, Neighbourhood, OpenNeighbourhood, NeighbourhoodBasis, AccumulationPoint, Interior, Closure, Boundary, Dense, NowhereDnese, Continous, DiscreteTopology}
 PROPERTIES: set[type[Property]] = {t for t in CLASS_TYPES if issubclass(t, Property)}
-GENERATORS: set[type] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}
+GENERATORS: set[type[DefinitionGenerator]] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}
 

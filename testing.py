@@ -1,14 +1,14 @@
 import copy
 from copy import replace
-
 from CommonStatements import transitiv
 from ExpressionTree import Edge, ArgumentSlot
 from GraphBuilder import get_builder
 from Knuth_Bendix_Algorithm import reducde_statement_modulo_directed_axioms
-from Statement import LogicalOperation, Statement, Bool, MetaObject, ReplacementTrace
+from Statement import LogicalOperation, Statement, Bool, MetaObject, ReplacementTrace, create_shadow_version
 from benchmark_proofs.logical import benchmark_statements
-from Prover import Prover, update_relation
+from Prover import Prover, update_relation, replace_all_recursion_less
 from definitions.NumberSystems import SuccessorFunction
+from definitions.functions import Injective, Composition
 from definitions.logic import logical_axioms, logical_definitions
 from definitions.setTheory import *
 from definitions.Topology import *
@@ -35,7 +35,22 @@ s = Statement(LogicalOperation.XOR, Statement(Bool.TRUE), Statement(LogicalOpera
 
 '''
 
-# BanachFixpointTheorem
+X, Y, Z = Set(), Set(), Set()
+f = Function(binding_quantity=(X, Y), association='f')
+g = Function(binding_quantity=(Y, Z), association='g')
+injective_f = Statement(Injective(f))
+injective_g = Statement(Injective(g))
+trans = transitiv(LogicalOperation.IMPLIES)
+
+gf = Composition(f, g).generate
+injective_gf = Statement(Injective(gf))
+
+prover = Prover((injective_f, injective_g, trans), injective_gf)
+prover.prove(print_trace=True)
+
+
+
+'''# BanachFixpointTheorem
 X = Set(association='X')
 reals: Set = unpack(Reals().generate)
 d = Function(binding_quantity=(Set(binding_quantity=(X, X)), reals), association='d')
@@ -141,18 +156,23 @@ epsilon = Set(binding_quantity=(unpack(Reals().generate), ), quantor=Quantor.DEF
 goal = Statement(Relation.LEQ, dxSnxn, to_statement(epsilon))
 print(goal)
 
+# a < b & b < c => a < c
+a = to_statement(Set(binding_quantity=(unpack(Reals().generate), ), quantor=Quantor.FORALL, nested_depth=0))
+b = to_statement(Set(binding_quantity=(unpack(Reals().generate), ), quantor=Quantor.FORALL, nested_depth=0))
+c = to_statement(Set(binding_quantity=(unpack(Reals().generate), ), quantor=Quantor.FORALL, nested_depth=0))
+transitiv_leq = Statement(LogicalOperation.IMPLIES, Statement(LogicalOperation.AND, Statement(Relation.LEQ, a, b), Statement(Relation.LEQ, b, c)), Statement(Relation.LEQ, a, c))
+
+
+prover = Prover(statements=(sequence_definition.create_shadow(), transitiv_leq, defi), initial_state=goal, axioms=logical_axioms)
+print(prover.prove(print_trace=True))
+
+
 sequence_definition = sequence_definition.create_shadow()
 modified, trace = next(goal.simplify_return_replacement(sequence_definition.child_left, sequence_definition.child_right, replacement_trace=trace))
 
 sequence_definition = sequence_definition.create_shadow()
 modified, trace = next(modified.simplify_return_replacement(sequence_definition.child_left, sequence_definition.child_right, replacement_trace=trace))
 print(modified)
-
-# a < b & b < c => a < c
-a = to_statement(Set(binding_quantity=(unpack(Reals().generate), ), quantor=Quantor.FORALL, nested_depth=0))
-b = to_statement(Set(binding_quantity=(unpack(Reals().generate), ), quantor=Quantor.FORALL, nested_depth=0))
-c = to_statement(Set(binding_quantity=(unpack(Reals().generate), ), quantor=Quantor.FORALL, nested_depth=0))
-transitiv_leq = Statement(LogicalOperation.IMPLIES, Statement(LogicalOperation.AND, Statement(Relation.LEQ, a, b), Statement(Relation.LEQ, b, c)), Statement(Relation.LEQ, a, c))
 
 print(transitiv_leq)
 
@@ -176,7 +196,6 @@ xm = Node(xn_func).insert_argument(m)
 dxmxn = metric_space.metric.insert_argument(xm, xn)
 goal = Statement(Relation.LEQ, dxmxn, to_statement(epsilon))
 print(goal)
-
 # Apply transitivity of <=
 transitiv_leq = transitiv_leq.create_shadow()
 modified, trace = list(transitiv_leq.simplify_return_replacement(goal, Statement(Bool.AMBIGUOUS), replacement_trace=trace))[2]
@@ -215,6 +234,9 @@ modified, trace = next(modified.simplify_return_replacement(reduced, Statement(B
 modified = modified.child_right
 print('Modified: ', modified)
 
+prover2 = Prover(statements=(transitiv_leq.create_shadow(), triangular_inequality, simple_monotone_theorem, symetry, reduced.create_shadow()), initial_state=goal, axioms=logical_axioms)
+
+
 # TODO: Here again the structrual asomorophy must be detected by the prover to define a series Sigma_{i=m}^n(lambda^i * d(x1, x0))
 # Prove that this series converges would conclude the prove that the series converges (also using completenes)
 
@@ -228,4 +250,4 @@ modified = modified.child_left
 print(modified)
 
 # the next steps are rather trivial and follow the same patterns as earlier steps.
-
+'''

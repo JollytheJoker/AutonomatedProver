@@ -33,23 +33,23 @@ rhs = Statement(LogicalOperation.IMPLIES, P, R)
 benchmark_statements.append(Statement(LogicalOperation.IMPLIES, lhs, rhs))
 
 # (P \implies Q) <=> (not Q \implies not P)
-benchmark_statements.append(Statement(LogicalOperation.DOUBLEARROW, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.IMPLIES, Q.negation, P.negation)))
+benchmark_statements.append(Statement(LogicalOperation.BIIMPLICATION, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.IMPLIES, Q.negation, P.negation)))
 
 # (P \implies Q) <=> (not P \lor Q)
-benchmark_statements.append(Statement(LogicalOperation.DOUBLEARROW, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.OR, P.negation, Q)))
+benchmark_statements.append(Statement(LogicalOperation.BIIMPLICATION, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.OR, P.negation, Q)))
 
 # (P <=> Q) <=> ((P \implies Q) \land (Q \implies P))
-benchmark_statements.append(Statement(LogicalOperation.DOUBLEARROW,
-          Statement(LogicalOperation.DOUBLEARROW, P, Q),
+benchmark_statements.append(Statement(LogicalOperation.BIIMPLICATION,
+          Statement(LogicalOperation.BIIMPLICATION, P, Q),
           Statement(LogicalOperation.AND, Statement(LogicalOperation.IMPLIES, P, Q), Statement(LogicalOperation.IMPLIES, Q, P))))
 
 # P \land Q <=> Q \land P TODO
-benchmark_statements.append(Statement(LogicalOperation.DOUBLEARROW,
+benchmark_statements.append(Statement(LogicalOperation.BIIMPLICATION,
           Statement(LogicalOperation.AND, P, Q),
           Statement(LogicalOperation.AND, Q, P)))
 
 # P \lor Q <=> Q \lor P
-benchmark_statements.append(Statement(LogicalOperation.DOUBLEARROW,
+benchmark_statements.append(Statement(LogicalOperation.BIIMPLICATION,
           Statement(LogicalOperation.OR, P, Q),
           Statement(LogicalOperation.OR, Q, P)))
 

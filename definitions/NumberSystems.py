@@ -1,5 +1,5 @@
 from functools import cached_property
-from typing import Tuple, overload, Dict
+from typing import Tuple, overload, Dict, Union
 from Statement import Statement, LogicalOperation, Relation, MetaObject
 from MObject import Set, Quantor, Function, Object
 from ExpressionTree import Node
@@ -31,7 +31,7 @@ class InductiveSet(Property):
         return Statement(Relation.EQUAL, to_statement(x), to_statement(x_set))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return (Set(), )
 
 class NaturalNumbers(DefinitionGenerator):
@@ -55,7 +55,7 @@ class NaturalNumbers(DefinitionGenerator):
             return Node(natural_numbers)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return ()
 
 class Zero(DefinitionGenerator):
@@ -76,7 +76,7 @@ class Zero(DefinitionGenerator):
             return Node(zero)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return ()
 
 def _in_natural_numbers(k):
@@ -116,7 +116,7 @@ class SuccessorFunction(OperationDefinitionGenerator):
         return Statement(succ)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any natural number
         """
@@ -162,7 +162,7 @@ class _OperationNat(DefinitionGenerator):
         return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any natural number a
         any natural number b
@@ -204,7 +204,7 @@ class NatLeq(Property):
         return Subsetq(self.n, self.m).definition()
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any natural number
         any natural number
@@ -223,15 +223,15 @@ class Integers(DefinitionGenerator):
     def generate(self) -> Node:
         # z in N^4, (z[0], z[1]) ~ (z[2], z[3]) <=> z[0] + z[3] = z[1] + z[2]
         nat: Set = unpack(NaturalNumbers().generate)
-        z = Set(binding_quantity=(nat, nat, nat, nat), quantor=Quantor.FORALL, nested_depth=0, association='#0')
+        z = Set(binding_quantity=(Set(binding_quantity=(nat, nat, nat, nat)), ), quantor=Quantor.FORALL, nested_depth=0, association='#0')
         condition = Statement(Relation.EQUAL, AddNat.__call__(z[0], z[3]), AddNat.__call__(z[1], z[2]))
         N2 = Set(binding_quantity=(nat, nat))
         equiv_relation = ConditionedSet(N2, condition).generate
 
         return QuotientSet(equiv_relation).generate
 
-    @cached_property
-    def get_example_input(cls):
+    @classmethod
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return ()
 
 class Rationals(DefinitionGenerator):
@@ -252,8 +252,8 @@ class Rationals(DefinitionGenerator):
             _GENERATOR_OBJECTS[(type(self), ())] = q
             return q
 
-    @cached_property
-    def get_example_input(cls):
+    @classmethod
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return ()
 
 class Reals(DefinitionGenerator):
@@ -273,8 +273,8 @@ class Reals(DefinitionGenerator):
             _GENERATOR_OBJECTS[(type(self), ())] = r
             return r
 
-    @cached_property
-    def get_example_input(cls):
+    @classmethod
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return ()
 
 
@@ -309,8 +309,8 @@ class Add(OperationDefinitionGenerator):
     def generate(self) -> Node:
         return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
 
-    @cached_property
-    def get_example_input(cls):
+    @classmethod
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any real
         any real
@@ -348,8 +348,8 @@ class Multiply(OperationDefinitionGenerator):
     def generate(self) -> Node:
         return Node(self.operation).insert_argument(reduce(self.a), reduce(self.b))
 
-    @cached_property
-    def get_example_input(cls):
+    @classmethod
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any real
         any real
@@ -362,5 +362,5 @@ _OPERATION_DEFINITIONS: Dict[Tuple[type, Tuple[Set, ...]], Function] = {}
 _GENERATOR_OBJECTS: Dict[Tuple[type, Tuple[Set, ...]], Node] = {}
 CLASS_TYPES: set[type] = {InductiveSet, NaturalNumbers, Zero, SuccessorFunction, AddNat, SubNat, MultiplyNat, NatLeq, Integers, Rationals, Reals, Add, Multiply}
 PROPERTIES: set[type[Property]] = {t for t in CLASS_TYPES if issubclass(t, Property)}
-GENERATORS: set[type] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}
+GENERATORS: set[type[DefinitionGenerator]] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}
 

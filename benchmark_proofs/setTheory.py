@@ -19,7 +19,7 @@ statements.append((Statement(LogicalOperation.IMPLIES,
                             Subsetq(A, C).definition()), []))
 
 # A = B <=> (A subsetq B and B subsetq A)
-statements.append((Statement(LogicalOperation.DOUBLEARROW,
+statements.append((Statement(LogicalOperation.BIIMPLICATION,
                             SetEqual(A, B).definition(),
                             Statement(LogicalOperation.AND, Subsetq(A, B).definition(), Subsetq(B, A).definition())), []))
 
@@ -107,11 +107,11 @@ statements.append((SetEqual(lhs, empty_set), [empty_set_condition, condition1, c
 # A subsetq B <=> A U B = B
 lhs = Subsetq(A, B).definition()
 AuB, condition1 = SetUnion(A, B).generate
-statements.append((Statement(LogicalOperation.DOUBLEARROW, lhs, SetEqual(AuB, B).definition()), [condition1]))
+statements.append((Statement(LogicalOperation.BIIMPLICATION, lhs, SetEqual(AuB, B).definition()), [condition1]))
 
 # A subsetq B <=> A ∩ B = A
 AnB, condition1 = SetDifference(A, B).generate
-statements.append((Statement(LogicalOperation.DOUBLEARROW, lhs, SetEqual(AnB, A).definition()), [condition1]))
+statements.append((Statement(LogicalOperation.BIIMPLICATION, lhs, SetEqual(AnB, A).definition()), [condition1]))
 
 # f[M U N] = f[M] U f[N], f:A->B
 f = Node(Function(binding_quantity=(A, B)))

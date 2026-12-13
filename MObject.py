@@ -67,6 +67,18 @@ class Object(ABC):
         """ Creates a copy of the object that will also get the correct id """
         pass
 
+    @abstractmethod
+    def idless_hash(self):
+        """ Returns the hash value of self disregarding the object's id """
+        pass
+
+    def get_every_binding(self):
+        """ Retunrs all the bindings, even at higher levels """
+        res = []
+        for binding in self.binding_quantity:
+            res.append(binding)
+            res += binding.get_every_binding()
+        return res
 
 @dataclass(frozen=True, eq=False)
 class Set(Object):
@@ -183,6 +195,9 @@ class Set(Object):
             return self.indexed_elements[item]
         return self.autogenerate_indexed_elements[item]
 
+    def idless_hash(self):
+        return hash(tuple([*self.binding_quantity, self.nested_depth, self.quantor]))
+
 
 @dataclass(frozen=True, eq=False)
 class Function(Object):
@@ -227,3 +242,6 @@ class Function(Object):
 
     def generated_copy(self) -> Function:
         return Function(binding_quantity=self.binding_quantity, quantor=self.quantor, desired_input_types=self.desired_input_types)
+
+    def idless_hash(self):
+        return hash(tuple([*self.binding_quantity, self.quantor, *self.desired_input_types]))

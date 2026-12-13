@@ -26,12 +26,53 @@ class Graph(DefinitionGenerator):
         # TODO
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any function
         """
         X, Y = Set(), Set()
         return (Function(binding_quantity=(X, Y)), )
+
+class Composition(DefinitionGenerator):
+    def __init__(self, func1, func2):
+        instance_check_and_exception_raise(func1, Function)
+        self.func1 = to_statement(func1)
+
+        instance_check_and_exception_raise(func2, Function)
+        self.func2 = to_statement(func2)
+
+        # Check func1: X->Y, func2: Z->W (Y=Z)
+        if not unpack(func1).binding_quantity[1].subset_of(unpack(func2).binding_quantity[0]):
+            raise Exception(f"{self.func1}'s codomains isn't a subset of {self.func2}'s domain")
+
+    def __str__(self):
+        return f"{self.func2} ○ {self.func1}"
+
+    @cached_property
+    def generate(self) -> Node:
+        """ self.func2(self.func1) """
+        if isinstance(reduce(self.func1), Node):
+            func1_node = self.func1
+        else:
+            func1_node = Node(unpack(self.func1))
+
+        if isinstance(reduce(self.func2), Node):
+            func2_node = self.func2
+        else:
+            func2_node = Node(unpack(self.func2))
+
+        return func2_node.insert_argument(func1_node)
+
+    @classmethod
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
+        """
+        f: X -> Y
+        g: Y -> Z
+        """
+        X, Y, Z = Set(), Set(), Set()
+        f = Function(binding_quantity=(X, Y))
+        g = Function(binding_quantity=(Y, Z))
+        return f, g
 
 class Identity(FunctionDefinitionGenerator):
     def __init__(self, input_set):
@@ -57,7 +98,7 @@ class Identity(FunctionDefinitionGenerator):
         return to_statement(x)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return (Set(), )
 
 
@@ -92,7 +133,7 @@ class RestrictedFunction(FunctionDefinitionGenerator):
         return Statement(Node(unpack(self.function))(x)), None
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any function X -> Y
         any subset of X
@@ -117,13 +158,16 @@ class Injective(Property):
         x1 = Set(binding_quantity=(domain, ), quantor=Quantor.FORALL, nested_depth=0)
         x2 = Set(binding_quantity=(domain, ), quantor=Quantor.FORALL, nested_depth=0)
 
-        f_node = Node(unpack(self.function))
+        if isinstance(reduce(self.function), Node):
+            f_node = reduce(self.function)
+        else:
+            f_node = Node(reduce(self.function))
         lhs = Statement(Relation.EQUAL, Statement(f_node.insert_argument(x1)), Statement(f_node.insert_argument(x2)))
         rhs = Statement(Relation.EQUAL, to_statement(x1), to_statement(x2))
         return Statement(LogicalOperation.IMPLIES, lhs, rhs)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return (Function(binding_quantity=(Set(), Set())), )
 
 
@@ -143,7 +187,7 @@ class Surjective(Property):
         return Statement(Relation.ELEMENTOF, Statement(Node(unpack(self.function)).insert_argument(x)), to_statement(y))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return (Function(binding_quantity=(Set(), Set())), )
 
 class Bijective(Property):
@@ -159,7 +203,7 @@ class Bijective(Property):
         return Statement(LogicalOperation.AND, Injective(self.function).definition(), Surjective(self.function).definition())
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return (Function(binding_quantity=(Set(), Set())), )
 
 class LeftInverse(Property):
@@ -188,7 +232,7 @@ class LeftInverse(Property):
         return Statement(Relation.EQUAL, lhs, to_statement(id_x.operation))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         left_inverse: any function Y->X
         function: any function X-> Y
@@ -222,7 +266,7 @@ class RightInverse(Property):
         return Statement(Relation.EQUAL, rhs, to_statement(id_y.operation))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         right_inverse: any function Y->X
         function: any function X-> Y
@@ -251,7 +295,7 @@ class InverseFunction(Property):
         return Statement(LogicalOperation.AND, Bijective(self.inverse).definition(), Statement(LogicalOperation.AND, LeftInverse(self.inverse, self.function).definition(), RightInverse(self.inverse, self.function).definition()))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         inverse: any function X->X
         function: any function X->X
@@ -285,7 +329,7 @@ class Faser(DefinitionGenerator):
         return PreimageSet(element_set, self.function).generate
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any function: X->Y
         any element in Y
@@ -317,7 +361,7 @@ class Fixpoint(Property):
         return Statement(Relation.EQUAL, Statement(self.function.node_function.insert_argument(unpack(self.point))), self.point)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any function X->X
         any point in X
@@ -359,7 +403,7 @@ class RelateUnderRelation(Property):
         return Statement(Relation.ELEMENTOF, to_statement(Set(binding_quantity=unpack(self.relation_set).binding_quantity, indexed_elements=(unpack(self.element1), unpack(self.element2)), quantor=Quantor.DEFINE)), self.relation_set)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set (XxY)
         any element in X
@@ -389,7 +433,7 @@ class DomainRelation(DefinitionGenerator):
         return ConditionedSet(binding[0], RelateUnderRelation(self.relation_set, Set(binding_quantity=(binding[0], ), quantor=Quantor.FORALL, nested_depth=0, association='#0'), y)).generate
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set (XxY)
         """
@@ -413,7 +457,7 @@ class CodomainRelation(DefinitionGenerator):
         return ConditionedSet(binding[1], RelateUnderRelation(self.relation_set, x, Set(binding_quantity=(binding[0], ), quantor=Quantor.FORALL, nested_depth=0, association='#0'))).generate
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set (XxY)
         """
@@ -434,12 +478,12 @@ class DiagonalRelation(DefinitionGenerator):
         diagonal_relation = Set(binding_quantity=(X, X))
         # y in \Delta_x <=> y[0] = y[1]
         y = Set(binding_quantity=(unpack(self.input_set), unpack(self.input_set)), quantor=Quantor.FORALL, nested_depth=0)
-        NODE_DEFINITIONS[Node(diagonal_relation)] = Statement(LogicalOperation.DOUBLEARROW, Statement(Relation.ELEMENTOF, to_statement(y), to_statement(diagonal_relation)),
+        NODE_DEFINITIONS[Node(diagonal_relation)] = Statement(LogicalOperation.BIIMPLICATION, Statement(Relation.ELEMENTOF, to_statement(y), to_statement(diagonal_relation)),
                   Statement(Relation.EQUAL, y[0], y[1]))
         return Node(diagonal_relation)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set X
         """
@@ -465,7 +509,7 @@ class InverseRelation(DefinitionGenerator):
         return ConditionedSet(binding_set, RelateUnderRelation(self.relation_set, z[0], z[1])).generate
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set (XxY)
         """
@@ -502,7 +546,7 @@ class ComposedRelation(DefinitionGenerator):
         return ConditionedSet(Set(binding_quantity=(unpack(self.X), unpack(self.Z))), condition).generate
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set (XxY)
         any set (YxZ)
@@ -535,7 +579,7 @@ class _RelationProperty(Property):
         pass
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set (XxX)
         """
@@ -568,7 +612,6 @@ class SymmetricRelation(_RelationProperty):
 
     def definition(self) -> Statement:
         """ for all x, y in X : xRy => yRx """
-        # TODO: Program might confuse x and y as the same object
         x = Set(binding_quantity=(unpack(self.X), ), quantor=Quantor.FORALL, nested_depth=0)
         y = Set(binding_quantity=(unpack(self.X), ), quantor=Quantor.FORALL, nested_depth=0)
         return Statement(LogicalOperation.IMPLIES, Statement(RelateUnderRelation(self.relation_set, x, y)), Statement(RelateUnderRelation(self.relation_set, y, x)))
@@ -657,14 +700,15 @@ class EquivalenceClass(OperationDefinitionGenerator):
         return ConditionedSet(unpack(self.relation.X), Statement(RelateUnderRelation(self.relation.relation_set, self.element, y))).generate
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
-        any equivalence relation (XxX
+        any equivalence relation (XxX)
         any element in X
         """
-        equiv_relation = EquivalenceRelation(*EquivalenceRelation.get_example_input())
-        el = Set(binding_quantity=(equiv_relation.X, ))
-        return equiv_relation, el
+        equiv_input = EquivalenceRelation.get_example_input()
+        equiv_relation = EquivalenceRelation(*equiv_input)
+        el = Set(binding_quantity=(unpack(equiv_relation.X), ))
+        return *equiv_input, el
 
 
 class QuotientSet(DefinitionGenerator):
@@ -690,11 +734,11 @@ class QuotientSet(DefinitionGenerator):
         return ConditionedSet(unpack(self.relation.X).powerSet, Statement(Relation.ELEMENTOF, to_statement(y), to_statement(equiv_class_x))).generate
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
-        any Relation
+        any equivalence Relation
         """
-        return (EquivalenceRelation(*EquivalenceRelation.get_example_input()), )
+        return EquivalenceRelation.get_example_input()
 
 class Preorder(_RelationProperty):
     def __str__(self):
@@ -726,7 +770,7 @@ class TotalOrder(_RelationProperty):
         return build_and_combined_statement(ReflexiveRelation(self.relation_set), AntisymmeticRelation(self.relation_set), TransitivRelation(self.relation_set), strongly_connected)
 
 
-class StricParialOrder(_RelationProperty):
+class StrictParialOrder(_RelationProperty):
     def __str__(self):
         return f'StrictPartialOrder({self.relation_set})'
 
@@ -755,7 +799,6 @@ class SmallestElement(Property):
             raise Exception(f'{input_set} is not a subset of the relations domain')
 
         if not unpack(element).subset_of(unpack(input_set)) or unpack(element).nested_depth != 0:
-            breakpoint()
             raise Exception(f'{element} is not an element of the input set')
 
     def __str__(self):
@@ -766,16 +809,17 @@ class SmallestElement(Property):
         return Statement(RelateUnderRelation(self.relation.relation_set, self.element, Set(binding_quantity=(unpack(self.relation.X), ), quantor=Quantor.FORALL, nested_depth=0)))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any parial order R subset of (XxX)
         any subset of X
         any element in subset
         """
-        partial_order = PartialOrder(*PartialOrder.get_example_input())
+        partial_order_input = PartialOrder.get_example_input()
+        partial_order = PartialOrder(*partial_order_input)
         A = Set(binding_quantity=(partial_order.X.node_function.math_object, ))
         el = Set(binding_quantity=(A, ), nested_depth=0)
-        return partial_order, A, el
+        return *partial_order_input, A, el
 
 class LargestElement(Property):
     def __init__(self, relation_set, input_set, element):
@@ -808,16 +852,17 @@ class LargestElement(Property):
                                                  nested_depth=0), self.element))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any parial order R subset of (XxX)
         any subset of X
         any element in subset
         """
-        partial_order = PartialOrder(*PartialOrder.get_example_input())
+        partial_order_input = PartialOrder.get_example_input()
+        partial_order = PartialOrder(*partial_order_input)
         A = Set(binding_quantity=(partial_order.X.node_function.math_object,))
         el = Set(binding_quantity=(A,), nested_depth=0)
-        return partial_order, A, el
+        return *partial_order_input, A, el
 
 class MinimalElement(Property):
     def __init__(self, relation_set, input_set, element):
@@ -851,16 +896,17 @@ class MinimalElement(Property):
                          RelateUnderRelation(self.relation.relation_set, x, self.element).definition().negation)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any parial order R subset of (XxX)
         any subset of X
         any element in subset
         """
-        partial_order = PartialOrder(*PartialOrder.get_example_input())
+        partial_order_input = PartialOrder.get_example_input()
+        partial_order = PartialOrder(*partial_order_input)
         A = Set(binding_quantity=(partial_order.X.node_function.math_object,))
         el = Set(binding_quantity=(A,), nested_depth=0)
-        return partial_order, A, el
+        return *partial_order_input, A, el
 
 class MaximalElement(Property):
     def __init__(self, relation_set, input_set, element):
@@ -894,16 +940,17 @@ class MaximalElement(Property):
                          RelateUnderRelation(self.relation.relation_set, self.element, x).definition().negation)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any parial order R subset of (XxX)
         any subset of X
         any element in subset
         """
-        partial_order = PartialOrder(*PartialOrder.get_example_input())
+        partial_order_input = PartialOrder.get_example_input()
+        partial_order = PartialOrder(*partial_order_input)
         A = Set(binding_quantity=(partial_order.X.node_function.math_object,))
         el = Set(binding_quantity=(A,), nested_depth=0)
-        return partial_order, A, el
+        return *partial_order_input, A, el
 
 class Wellorder(Property):
     def __init__(self, relation_set, input_set):
@@ -933,16 +980,17 @@ class Wellorder(Property):
                          Statement(SmallestElement(self.relation.relation_set, subset_X, x)))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any total order R subset of (XxX)
         any subset of X
         """
-        partial_order = TotalOrder(*TotalOrder.get_example_input())
+        partial_order_input = PartialOrder.get_example_input()
+        partial_order = PartialOrder(*partial_order_input)
         A = Set(binding_quantity=(partial_order.X.node_function.math_object,))
-        return partial_order, A
+        return *partial_order_input, A
 
 
-CLASS_TYPES: set[type] = {Graph, Identity, RestrictedFunction, Injective, Surjective, Bijective, LeftInverse, RightInverse, InverseFunction, Faser, Fixpoint, RelateUnderRelation, DomainRelation, CodomainRelation, DiagonalRelation, InverseRelation, ComposedRelation, ReflexiveRelation, IrreflexiveRelation, SymmetricRelation, AntisymmeticRelation, AsymmetricRelation, TransitivRelation, EquivalenceRelation, EquivalenceClass, QuotientSet, Preorder, PartialOrder, TotalOrder, StricParialOrder, SmallestElement, LargestElement, MaximalElement, Wellorder}
+CLASS_TYPES: set[type] = {Graph, Identity, RestrictedFunction, Injective, Surjective, Bijective, LeftInverse, RightInverse, InverseFunction, Faser, Fixpoint, RelateUnderRelation, DomainRelation, CodomainRelation, DiagonalRelation, InverseRelation, ComposedRelation, ReflexiveRelation, IrreflexiveRelation, SymmetricRelation, AntisymmeticRelation, AsymmetricRelation, TransitivRelation, EquivalenceRelation, EquivalenceClass, QuotientSet, Preorder, PartialOrder, TotalOrder, StrictParialOrder, SmallestElement, LargestElement, MaximalElement, Wellorder}
 PROPERTIES: set[type[Property]] = {t for t in CLASS_TYPES if issubclass(t, Property)}
-GENERATORS: set[type] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}
+GENERATORS: set[type[DefinitionGenerator]] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}

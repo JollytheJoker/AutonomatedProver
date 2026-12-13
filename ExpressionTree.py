@@ -97,9 +97,7 @@ class Edge:
                         continue
 
                     # Add the cycle length of the edge to the sub_cycle_length to increase cylce_length of next edges to account for
-                    try: sub_cycle_length = _add_values(sub_cycle_length, _mul_values(edge.cycle_length, edge.weight))
-                    except TypeError:
-                        breakpoint()
+                    sub_cycle_length = _add_values(sub_cycle_length, _mul_values(edge.cycle_length, edge.weight))
         return False, 0
 
     @cached_property
@@ -224,7 +222,6 @@ class ArgumentSlot:
 
             for e_binding, d_binding in zip(edge_binding, desired_binding):
                 if not e_binding.subset_of(d_binding):
-                    # breakpoint()
                     raise Exception(f"Edge's binding_quantity doesn't match the desired output {edge_binding} vs. {desired_binding}")
 
     def get_pointed_nodes(self) -> Tuple[Node, ...]:
@@ -405,7 +402,6 @@ class Node:
                 else:
                     arg_binding = arg
                 if arg_binding != binding and not arg_binding.subset_of(binding):
-                    breakpoint()
                     raise Exception(f"{self.math_object} must be given object of type {binding} at position {i}, but was given {arg.__repr__()}, [{_arg}]")
 
                 if isinstance(_arg, Set):

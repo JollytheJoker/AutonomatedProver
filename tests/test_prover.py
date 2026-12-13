@@ -94,7 +94,6 @@ def test_prove_on_continuity():
     cf = Continous(f, topX, topY).definition()
     cg = Continous(g, topY, topZ).definition()
     cgf = Continous(gf, topX, topZ).definition()
-
     trans = transitiv(LogicalOperation.IMPLIES)
 
     '''res = list(trans.simplify(cgf.child_left, Statement(Bool.AMBIGUOUS), allow_non_injective_mappings=False, allow_bool_val_replacement=1, allow_self_node_size_increase=True))[2].child_left

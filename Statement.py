@@ -69,7 +69,7 @@ class LogicalOperation(Enum):
     NEQUAL = '!='
     IMPLIES = '=>'
     IMPLIEDBY = '<='
-    DOUBLEARROW = '<=>'
+    BIIMPLICATION = '<=>'
 
     def negation_operator(self) -> LogicalOperation:
         """ Returns the logical operator for the negation """
@@ -79,8 +79,8 @@ class LogicalOperation(Enum):
             case LogicalOperation.OR:
                 return LogicalOperation.AND
             case LogicalOperation.XOR:
-                return LogicalOperation.DOUBLEARROW
-            case LogicalOperation.DOUBLEARROW:
+                return LogicalOperation.BIIMPLICATION
+            case LogicalOperation.BIIMPLICATION:
                 return LogicalOperation.XOR
             case LogicalOperation.IMPLIES:
                 return LogicalOperation.AND
@@ -104,7 +104,7 @@ class LogicalOperation(Enum):
                 return True, True
             case LogicalOperation.XOR:
                 return False, False
-            case LogicalOperation.DOUBLEARROW:
+            case LogicalOperation.BIIMPLICATION:
                 return False, False
             case LogicalOperation.IMPLIES:
                 return False, True
@@ -125,7 +125,7 @@ class LogicalOperation(Enum):
             return 'is'
         if self is LogicalOperation.XOR:
             return '⊕'
-        if self is LogicalOperation.DOUBLEARROW:
+        if self is LogicalOperation.BIIMPLICATION:
             return '<=>'
         if self is LogicalOperation.IMPLIES:
             return '=>'
@@ -172,7 +172,7 @@ OPERATION_PROPERTIES = {
     LogicalOperation.AND: OperationProperties(associative=True, commutative=True),
     #LogicalOperation.OR: OperationProperties(associative=True, commutative=True),
     LogicalOperation.XOR: OperationProperties(associative=True, commutative=True),
-    #LogicalOperation.DOUBLEARROW: OperationProperties(associative=True, commutative=True)
+    #LogicalOperation.BIIMPLICATION: OperationProperties(associative=True, commutative=True)
 }
 
 class ReplacementTrace:
@@ -240,6 +240,12 @@ class ReplacementTrace:
 
         return self_copy
 
+    def statement_replacement_as_list(self):
+        return [(s, t) for s, t in self.statement_replacements.items()]
+
+    def node_replacement_as_list(self):
+        return [(s, t) for s, t in self.node_replacements.items()]
+
 
 @dataclass(frozen=True)
 class Statement:
@@ -268,7 +274,11 @@ class Statement:
             if isinstance(self.node_function, Node):
                 # Add all nodes math_object's to precedence list
                 for node in self.node_function.get_all_nodes():
-                    add_precedence(node.math_object)
+                    try:
+                        add_precedence(node.math_object)
+                    except Exception:
+                        # ()
+                        add_precedence(node.math_object)
             elif isinstance(self.node_function, Property):
                 pass
             else:
@@ -683,6 +693,8 @@ class Statement:
             if isinstance(self.node_function, Node) and isinstance(other.node_function, Node):
                 unequal_parts = list(get_unequal_parts_cmr_reduced(self.node_function, other.node_function, eq))
                 for uneq_expr_self, uneq_expr_other, _ in unequal_parts:
+                    if uneq_expr_self is None or uneq_expr_other is None:
+                        continue
                     # TODO: Write correct comparision methode
                     if len(uneq_expr_self.get_all_nodes()) > len(uneq_expr_other.get_all_nodes()):
                         replacement_list_nodes.append((uneq_expr_other, uneq_expr_self))
@@ -988,7 +1000,7 @@ class Statement:
                                             {s: t for s, t in replacement_list_nodes})
                 yield result.canonical, replacement_trace_copy
             else:
-
+                pass
                 print(f'Skipped {result}, {applied_match_statement}')
                 print(new_self)
                 print(new_match)
@@ -999,13 +1011,16 @@ class Statement:
         if applied_match_statement and result.canonical != self:
             yield result.canonical, replacement_trace
 
-    def create_shadow(self) -> Statement:
+    def create_shadow(self, shadow_replacements: List[Tuple[Statement, Statement]] = None, shadowed_names: dict[Union[str, Object], Union[str, Object]] = None) -> Statement:
         """ Returns a shadow version of the statement that removes names from undefined objects and creates shadow objects of them to avoid id-mismatches when they weren't defined properly independent upon creation """
-        shadow_replacements: List[Tuple[Statement, Statement]] = []
-        shadowed_names = {}
+        if shadow_replacements is None:
+            shadow_replacements  = []
+        if shadowed_names is None:
+            shadowed_names = {}
 
         for leave_node in self.get_leave_nodes():
-            shadow, shadowed_names = leave_node.create_shadow_node(shadowed_names)
+            shadow, new_shadowed_names = leave_node.create_shadow_node(shadowed_names)
+            shadowed_names.update(new_shadowed_names)
 
             if shadow:
                 shadow_replacements.append((leave_node, shadow))
@@ -1030,6 +1045,13 @@ class Statement:
             return Statement(shadow_node), shadowed_names
         return None, shadowed_names
 
+    def unfold(self) -> Statement:
+        """ Returns a statement where all the statement's properies are replaced with according definitions """
+        replacement_list = []
+        for leave_node in self.get_leave_nodes():
+            if isinstance(leave_node.node_function, Property):
+                replacement_list.append((leave_node, leave_node.node_function.definition()))
+        return self.replace_with_list(replacement_list)
 
 @dataclass(frozen=True, eq=False)
 class MetaObject:
@@ -1085,6 +1107,12 @@ class Property(ABC):
         if not isinstance(other, Property):
             return False # TODO: Implement equivalent definition comparision
         return vars(self) == vars(other)
+
+    @classmethod
+    @abstractmethod
+    def get_example_input(cls):
+        """ Returns example object that can be (most generally) used to create an instance of this class. """
+        pass
 
 
 """
@@ -1517,8 +1545,11 @@ def _replacement_list_valid_nodes(replacement_dict: Dict[Node, Node]) -> Tuple[D
     # Get correct order
     tmp_dict = {}
     for s, t in replacement_dict.items():
-        if len(s.get_all_nodes()) > len(t.get_all_nodes()) and t.node_object.quantor == Quantor.FORALL:
-            tmp_dict[t] = s
+        if len(s.get_all_nodes()) > len(t.get_all_nodes()):
+            if t.node_object.quantor == Quantor.FORALL:
+                tmp_dict[t] = s
+            else:
+                return {}, False
         else:
             tmp_dict[s] = t
     replacement_dict = tmp_dict
@@ -1587,7 +1618,13 @@ def create_shadow_version(*statements: Statement) -> Tuple[Statement, ...]:
     where all the statements are replaced with the same scoped-shadow variable,
     e.g. A & B; A | B, we will replace A with the same new metaobject
     """
-    replacement_list: List[Tuple[Statement, Statement]]
+    replacement_list = []
+    replacement_dict = {}
+    new_statements = []
+    for statement in statements:
+        new_statements.append(statement.create_shadow(replacement_list, replacement_dict))
+    return tuple(new_statements)
+    '''replacement_list: List[Tuple[Statement, Statement]]
 
     shadow_replacements: List[Tuple[Statement, Statement]] = []
     shadowed_names = set()
@@ -1602,7 +1639,7 @@ def create_shadow_version(*statements: Statement) -> Tuple[Statement, ...]:
                 shadow_replacements.append((leave_node.negation, shadow.negation))
 
     return tuple(statement.replace_with_list(shadow_replacements).canonical for statement in statements)
-
+'''
 
 def _get_combined_vars(obj1, obj2):
     """ Returns the combined vars dict of two given objects """

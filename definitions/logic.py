@@ -21,7 +21,7 @@ logical_definitions.append((Statement(LogicalOperation.IMPLIEDBY, P, Q), rhs))
 
 # P \doulbearrow Q \equiv (P \land Q) xor (not P \land not Q)
 rhs = Statement(LogicalOperation.XOR, Statement(LogicalOperation.AND, P, Q), Statement(LogicalOperation.AND, P.negation, Q.negation))
-logical_definitions.append((Statement(LogicalOperation.DOUBLEARROW, P, Q), rhs))
+logical_definitions.append((Statement(LogicalOperation.BIIMPLICATION, P, Q), rhs))
 
 # P \or Q \equiv (P xor Q) xor (P \land Q)
 rhs = Statement(LogicalOperation.XOR, Statement(LogicalOperation.XOR, P, Q), Statement(LogicalOperation.AND, P, Q))

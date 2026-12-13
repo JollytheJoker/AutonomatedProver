@@ -1,5 +1,5 @@
 from functools import cached_property
-from typing import Tuple, overload, Dict
+from typing import Tuple, overload, Dict, Union
 from Statement import Statement, LogicalOperation, Relation, Property, MetaObject
 from MObject import Set, Quantor, Function, Object
 from ExpressionTree import Node
@@ -42,7 +42,7 @@ class ConditionedSet(DefinitionGenerator):
         """ x in {x | x in super_set and condition(x)} <=> condition(x) """
         x = Set(binding_quantity=(unpack(self.super_set), ), quantor=Quantor.FORALL, nested_depth=0)
         # TODO: Implement Statement calls/Function applications
-        statement = Statement(LogicalOperation.DOUBLEARROW,
+        statement = Statement(LogicalOperation.BIIMPLICATION,
                               Statement(Relation.ELEMENTOF, to_statement(x), to_statement(self.output_set)),
                               self.condition(x))
 
@@ -50,11 +50,12 @@ class ConditionedSet(DefinitionGenerator):
         return self.output_set
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set
         any condition
         """
+        # TODO: Fix that MetaObject binding
         return Set(), MetaObject(Statement)
 
 
@@ -100,7 +101,7 @@ class Subsetq(Property):
                          Statement(Relation.ELEMENTOF, to_statement(x), self.set_b))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set A
         any set B
@@ -121,12 +122,12 @@ class SetEqual(Property):
     def definition(self) -> Statement:
         """ x in A <=> x in B """
         x = to_statement(Set(binding_quantity=(unpack(self.set_a),), quantor=Quantor.FORALL, association='#0'))
-        return Statement(LogicalOperation.DOUBLEARROW,
+        return Statement(LogicalOperation.BIIMPLICATION,
                         Statement(Relation.ELEMENTOF, x, self.set_a),
                         Statement(Relation.ELEMENTOF, x, self.set_b))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set A
         any set B
@@ -152,7 +153,7 @@ class EmptySet(DefinitionGenerator):
         return res
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         return ()
 
 
@@ -169,7 +170,7 @@ class NotEmptySet(Property):
         return Statement(Relation.ELEMENTOF, to_statement(Set(binding_quantity=(unpack(self.input_set), ), quantor=Quantor.EXISTS, nested_depth=0)), self.input_set)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set
         """
@@ -214,7 +215,7 @@ class _SetOperation(OperationDefinitionGenerator):
         return application
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set A
         any set B
@@ -286,7 +287,7 @@ class SetCompliment(OperationDefinitionGenerator):
         return SetDifference(self.super_set, self.input_set).generate
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set A
         any superset of A
@@ -330,7 +331,7 @@ class SetFamily(OperationDefinitionGenerator):
         return application
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any index set
         any function from that index set to another power set
@@ -375,8 +376,8 @@ class SetFamilyUnion(DefinitionGenerator):
                               ).generate
 
     @classmethod
-    def get_example_input(cls):
-        return (SetFamily(*SetFamily.get_example_input()), )
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
+        return SetFamily.get_example_input()
 
 
 class SetFamilyIntersection(DefinitionGenerator):
@@ -416,8 +417,8 @@ class SetFamilyIntersection(DefinitionGenerator):
                               ).generate
 
     @classmethod
-    def get_example_input(cls):
-        return (SetFamily(*SetFamily.get_example_input()), )
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
+        return SetFamily.get_example_input()
 
 class Disjunct(Property):
     def __init__(self, setA, setB):
@@ -437,7 +438,7 @@ class Disjunct(Property):
                          Statement(Relation.NOTELEMENTOF, x, self.B))
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set A
         any set B
@@ -485,14 +486,15 @@ class Partition(Property):
                          union_equals_input_set)
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set X
         any set family of P(X)
         """
-        set_family = SetFamily(*SetFamily.get_example_input())
+        set_family_input = SetFamily.get_example_input()
+        set_family = SetFamily(*set_family_input)
         X = set_family.generator_function.node_function.math_object.codomain
-        return X, set_family
+        return X, *set_family_input
 
 class PreimageSet(OperationDefinitionGenerator):
     """ The preimeage set of a function is the set of elements in the domain that when mapped by f lie in the input_set"""
@@ -533,7 +535,7 @@ class PreimageSet(OperationDefinitionGenerator):
         return res
 
     @classmethod
-    def get_example_input(cls):
+    def get_example_input(cls) -> Tuple[Union[Set, Function], ...]:
         """
         any set Y
         any set function X->Y
@@ -547,4 +549,4 @@ class PreimageSet(OperationDefinitionGenerator):
 _OPERATION_DEFINITIONS: Dict[Tuple[type, Tuple[Set, ...]], Function] = {}
 CLASS_TYPES: set[type] = {ConditionedSet, SingleElementSet, Subsetq, SetEqual, EmptySet, NotEmptySet, SetUnion, SetIntersection, SetDifference, SetSymmetricDifference, SetCompliment, SetFamily, SetFamilyUnion, SetFamilyIntersection, Disjunct, Partition, PreimageSet}
 PROPERTIES: set[type[Property]] = {t for t in CLASS_TYPES if issubclass(t, Property)}
-GENERATORS: set[type] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}
+GENERATORS: set[type[DefinitionGenerator]] = {t for t in CLASS_TYPES if issubclass(t, DefinitionGenerator)}

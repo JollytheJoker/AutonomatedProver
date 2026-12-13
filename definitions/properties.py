@@ -4,7 +4,7 @@ from typing import Tuple, Union, Dict
 
 from ExpressionTree import Node
 from MObject import Object, Function, Quantor, Set
-from Statement import Statement, LogicalOperation, Property
+from Statement import Statement, LogicalOperation, Property, Relation
 
 
 class DefinitionGenerator(ABC):
@@ -39,6 +39,11 @@ class DefinitionGenerator(ABC):
     def __str__(self):
         pass
 
+    @classmethod
+    @abstractmethod
+    def get_example_input(cls) -> Tuple[Object]:
+        """ Returns example object that can be (most generally) used to create an instance of this class. """
+        pass
 
 
 class OperationDefinitionGenerator(DefinitionGenerator):
@@ -59,7 +64,7 @@ class FunctionDefinitionGenerator(OperationDefinitionGenerator):
     def generate(self) -> Node:
         """ returns the operation and operation(x)=it's definition """
         x = Set(binding_quantity=(self.operation.domain, ), quantor=Quantor.FORALL)
-        NODE_DEFINITIONS[Node(self.operation)] = Statement(LogicalOperation.EQUAL, Statement(Node(self.operation)(x)), self(x))
+        NODE_DEFINITIONS[Node(self.operation)] = Statement(Relation.EQUAL, Statement(Node(self.operation).insert_argument(x)), self(x))
         return Node(self.operation)
 
 
@@ -84,7 +89,7 @@ def to_statement(obj):
         return Statement(obj)
     return obj
 
-def unpack(obj) -> Object:
+def unpack(obj) -> Union[Set, Function, Object]:
     def _unpack(_obj):
         if isinstance(_obj, Statement):
             if _obj.is_leave_node:
@@ -128,7 +133,7 @@ def get_codomain(function):
 def build_and_combined_statement(*conditions: Union[Statement, Property]):
     if len(conditions) < 2:
         raise Exception(f"Can't create with less than two conditions")
-    res = conditions[0]
+    res = conditions[0] if isinstance(conditions[0], Statement) else Statement(conditions[0])
     for c in conditions[1:]:
         if isinstance(c, Property):
             c = Statement(c)

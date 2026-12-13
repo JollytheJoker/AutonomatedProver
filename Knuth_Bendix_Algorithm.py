@@ -126,7 +126,7 @@ def reducde_statement_modulo_directed_axioms(statement: Statement, system: List[
         return False
 
     if not reducable_node_function():
-        return statement, []
+        return statement
 
     # TODO: Optimize: Set equivalence
     # Special rule: not P = P xor T

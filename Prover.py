@@ -168,6 +168,16 @@ class Prover:
                             visited.add(new_state)
 
 
+        unfolded_statements = []
+        for statement in self.statements:
+            unfolded_statements.append(statement.unfold())
+        new_goal = self.goal_statement.unfold()
+        if new_goal != self.goal_statement and tuple(unfolded_statements) != self.statements:
+            new_prover = Prover(statements=tuple(unfolded_statements), initial_state=new_goal, definitions=self.definitions, axioms=self.axioms)
+            res = new_prover.prove(print_trace=print_trace)
+            if res[0] is not None:
+                return res
+
         # Use definition unfolding
         if print_trace: print("Try definition unfolding, ", len(self.definitions))
         for s, t in self.definitions:
@@ -180,7 +190,7 @@ class Prover:
                     if print_trace: print(f"Simplified {self.goal_statement} to {_new_goal}")
                     if print_trace: print(f"Reduced: {new_goal}")
                     new_prover = Prover(statements=self.statements, initial_state=new_goal, definitions=self.definitions, axioms=self.axioms)
-                    res = new_prover.prove(print_trace=True)
+                    res = new_prover.prove(print_trace=print_trace)
                     if res[0] is not None:
                         return res
 
