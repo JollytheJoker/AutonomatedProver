@@ -804,6 +804,9 @@ class Node:
 
         return self._remap_math_objects({s : t for s, t in object_dict.items() if isinstance(s, Object) and isinstance(t, Object)}), object_dict
 
+    @cached_property
+    def leave_node(self):
+        return self.argument_slots == ()
 
 # UNION OF DIFFERENT OBJECT FUNCTIONS
 def eq(obj, other):
