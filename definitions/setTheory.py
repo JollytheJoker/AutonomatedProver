@@ -10,7 +10,7 @@ from definitions.properties import instance_check_and_exception_raise, to_statem
 
 class ConditionedSet(DefinitionGenerator):
     """ A conditioned set is a subset of a set given a sufficient boolean expression to decide if an element is included """
-    def __init__(self, super_set, condition, output_set = None):
+    def __init__(self, super_set, condition, output_set=None):
         instance_check_and_exception_raise(super_set, Set)
         self.super_set = to_statement(super_set)
 
@@ -496,6 +496,7 @@ class Partition(Property):
         X = set_family.generator_function.node_function.math_object.codomain
         return X, *set_family_input
 
+
 class PreimageSet(OperationDefinitionGenerator):
     """ The preimeage set of a function is the set of elements in the domain that when mapped by f lie in the input_set"""
     def __init__(self, input_set, function):
@@ -512,7 +513,7 @@ class PreimageSet(OperationDefinitionGenerator):
 
     @cached_property
     def operation(self) -> Function:
-        """ Returns the 'preimiage' operation """
+        """ Returns the 'preimage' operation """
         s1_binding = (unpack(self.input_set).super_set, get_codomain(self.function))
         binding = (s1_binding, get_domain(self.function))
         try:

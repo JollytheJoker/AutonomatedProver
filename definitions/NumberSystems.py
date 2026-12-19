@@ -293,7 +293,7 @@ class Add(OperationDefinitionGenerator):
             raise Exception(f'{b} is not in reals')
 
     def __str__(self):
-        return '+'
+        return f'{a}+{b}'
 
     @cached_property
     def operation(self) -> Function:
@@ -333,7 +333,7 @@ class Multiply(OperationDefinitionGenerator):
             raise Exception(f'{b} is not in reals')
 
     def __str__(self):
-        return '⋅'
+        return f'{a}⋅{b}'
 
     @cached_property
     def operation(self) -> Function:

@@ -109,6 +109,12 @@ class Edge:
         """ Is the edge's cycle length not regarding its own weight, thus the amount of steps to traverse the cycle once """
         return self._cyclical_information[1]
 
+    def get_cycle(self) -> List[Node]:
+        """ Wrapper function for private _get_cycle_nodes function """
+        if not self.cyclical:
+            return []
+        return _get_cycle_nodes(self.parent_node, self.cycle_length)
+
 @dataclass(frozen=True, eq=False)
 class ArgumentSlot:
     """
@@ -558,6 +564,14 @@ class Node:
 
         return True
 
+    def contains(self, other: Node, comparison_function: Callable) -> bool:
+        """ Tries to find if this graph contains an other using a given comparison function """
+        for node in self.get_all_nodes():
+            # TODO: What is if comparison function is true for specific traversal state (e.g., completed cycle twice (4 -> 2) == 2)
+            if node.compare(other, comparison_function):
+                return True
+        return False
+
     def __eq__(self, other: Node) -> bool:
         """ Strict equality check in every single attribute """
         if not isinstance(other, Node):
@@ -804,6 +818,9 @@ class Node:
 
         return self._remap_math_objects({s : t for s, t in object_dict.items() if isinstance(s, Object) and isinstance(t, Object)}), object_dict
 
+    @cached_property
+    def leave_node(self):
+        return self.argument_slots == ()
 
 # UNION OF DIFFERENT OBJECT FUNCTIONS
 def eq(obj, other):
